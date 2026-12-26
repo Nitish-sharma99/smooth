@@ -3,10 +3,12 @@ use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
+use smooth_core::config::Home;
 use smooth_core::date::{clock, countdown, minutes};
 use smooth_core::i18n::{capital, long_date, month, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
+use std::rc::Rc;
 
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
@@ -38,6 +40,14 @@ fn agenda_height(st: &State) -> f32 {
     }
 }
 
+fn timer_height(st: &State) -> f32 {
+    if st.timer_setup && st.timer.is_none() {
+        172.0
+    } else {
+        52.0
+    }
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
@@ -45,7 +55,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         y += 116.0 + 10.0;
     }
     if h.timer {
-        y += 52.0 + 10.0;
+        y += timer_height(st) + 10.0;
     }
     if tab(st).is_some() {
         y += 36.0 + 10.0 + LIST + 10.0;
@@ -83,7 +93,7 @@ pub fn draw(ui: &mut Ui) {
         a.cut_top(10.0);
     }
     if h.timer {
-        timer(ui, a.cut_top(52.0));
+        timer(ui, a.cut_top(timer_height(st)));
         a.cut_top(10.0);
     }
     if let Some(on) = tab(st) {
@@ -128,10 +138,24 @@ pub fn draw(ui: &mut Ui) {
     }
 }
 
+fn player_target(st: &State, source: &str) -> Option<Act> {
+    if source.is_empty() {
+        return None;
+    }
+    let windows = st.wins.iter().filter_map(|w| Some((st.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
+    if let Some(id) = smooth_core::tasks::media_owner(source, windows) {
+        return Some(Act::App(id.to_owned()));
+    }
+    let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+    let idx = smooth_core::tasks::match_app(source, source, &apps)?;
+    Some(Act::Launch(st.apps[idx].id.clone()))
+}
+
 fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
+    let open = player_target(st, &t.app);
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let mut a = r.inset(12.0, 12.0);
     let cover = a.cut_left(92.0);
@@ -142,18 +166,33 @@ fn media(ui: &mut Ui, r: Rect) {
             ui.picture(&IconRef::App(t.app.clone()), cover.center(44.0, 44.0));
         }
     }
+    if let Some(act) = &open {
+        let s = ui.spot(cover, tr("Open"), 13.0, act.clone());
+        s.detail = t.title.clone();
+    }
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
     if t.sources > 1 {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
     }
+    let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
-    ui.text(if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist }, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
+    ui.text(artist, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
+    if let Some(act) = open {
+        let tw = ui.p.measure(&t.title, 14.5, 600).max(ui.p.measure(artist, 12.5, 400));
+        let hit = rect(top.x - 4.0, top.y, (tw + 8.0).min(top.w + 4.0), top.h);
+        let s = ui.spot(hit, tr("Open"), 8.0, act);
+        s.detail = t.title.clone();
+    }
     let mut keys = a.cut_bottom(32.0);
     let now = t.now();
     if t.duration > 0.0 {
-        let line = rect(a.x, a.y + 3.0, a.w, 14.0);
+        let duration = countdown(t.duration as i64);
+        let width = (ui.p.measure(&duration, 11.5, 400) + 12.0).clamp(42.0, 76.0);
+        ui.text(&countdown(now as i64), a.cut_left(width), 11.5, 400, c.dim);
+        ui.right(&duration, a.cut_right(width), 11.5, 400, c.dim);
+        let line = rect(a.x, a.y + 2.0, a.w, 16.0);
         let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
         let v = (now / t.duration) as f32;
         ui.p.fill(bar, 2.0, c.track);
@@ -165,12 +204,57 @@ fn media(ui: &mut Ui, r: Rect) {
             s.glow = None;
             s.value = v;
         }
-        let w = 56.0;
-        ui.text(&countdown(now as i64), keys.cut_left(w), 11.5, 400, c.dim);
-        ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
     }
     use smooth_platform::media::Cmd;
-    transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+    transport_keys(ui, keys.cut_left(128.0), t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+    keys.cut_left(12.0);
+    music_volume(ui, keys, &t.app);
+}
+
+fn player_session<'a>(st: &'a State, source: &str) -> Option<&'a smooth_platform::audio::Session> {
+    let app = st.apps.iter().find(|a| a.id.eq_ignore_ascii_case(source));
+    let package = app.map_or("", |a| a.place.trim_end_matches('\\'));
+    let windows = st.wins.iter().flat_map(|w| {
+        let owner = st.owner.get(&w.hwnd).map_or("", String::as_str);
+        [(w.aumid.as_str(), w.exe.as_str()), (owner, w.exe.as_str())]
+    });
+    let apps = windows.chain(app.map(|a| (a.id.as_str(), a.target.as_str())));
+    let paths = st.sound.sessions.iter().map(|s| s.exe.as_str());
+    let exe = smooth_core::tasks::media_audio(source, paths, apps, package)?;
+    st.sound.sessions.iter().find(|s| s.exe == exe)
+}
+
+fn music_volume(ui: &mut Ui, mut r: Rect, source: &str) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(s) = player_session(st, source) else {
+        let button = r.inset(0.0, 2.0);
+        ui.p.fill(button, 14.0, c.track);
+        ui.center(tr("Volume mixer"), button, 12.0, 600, c.text);
+        ui.spot(button, tr("Volume mixer"), 14.0, Act::Open(What::Quick(Quick::Sound)));
+        return;
+    };
+    let name = st.app_name(&s.exe);
+    let level = s.volume.clamp(0.0, 1.0);
+    let glyph = if s.muted { g::MUTE } else { g::VOLUME[(level * 3.0).ceil() as usize] };
+    let label = format!("{} · {name}", if s.muted { tr("Unmute") } else { tr("Mute") });
+    let button = ui.icon_button(r.cut_left(30.0).center(28.0, 28.0), glyph, &label, Act::MuteApp(s.exe.clone(), !s.muted));
+    button.tip = Some(label);
+    button.role = Role::Toggle(s.muted);
+    let ink = if s.muted { c.faint } else { c.text };
+    if st.cfg.look.numbers {
+        ui.right(&super::bar::percent(level), r.cut_right(38.0), 11.5, 500, ink);
+    }
+    let line = r.inset(5.0, 4.0);
+    let x = line.x + line.w * level;
+    ui.p.fill(rect(line.x, line.cy() - 2.0, line.w, 4.0), 2.0, c.track);
+    ui.p.fill(rect(line.x, line.cy() - 2.0, (x - line.x).max(4.0), 4.0), 2.0, ink);
+    ui.p.circle(x, line.cy(), 5.0, ink);
+    let label = format!("{} · {name}", tr("Volume"));
+    let spot = ui.spot(line, &label, 0.0, Act::Slide(Slide::App(s.exe.clone())));
+    spot.tip = Some(label);
+    spot.role = Role::Slider;
+    spot.glow = None;
+    spot.value = level;
 }
 
 pub(super) fn transport_keys(
@@ -201,7 +285,8 @@ pub(super) fn transport_keys(
 fn timer(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     ui.card(r);
-    let mut a = r.inset(10.0, 9.0);
+    let mut card = r.inset(10.0, 9.0);
+    let mut a = card.cut_top(34.0);
     if let Some(t) = &st.timer {
         let left = t.left().as_secs_f32();
         let ring = a.cut_left(34.0);
@@ -212,21 +297,106 @@ fn timer(ui: &mut Ui, r: Rect) {
         a.cut_right(4.0);
         let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
         ui.icon_button(a.cut_right(34.0), gl, l, Act::TimerPause);
-        ui.text(if t.focus { tr("Focus: alerts are quiet") } else { tr("Timer") }, a, 12.5, 400, c.dim);
+        let status = if t.focus {
+            tr("Focus: alerts are quiet")
+        } else if t.is_break {
+            tr("Break")
+        } else {
+            tr("Timer")
+        };
+        ui.text(status, a, 12.5, 400, c.dim);
         return;
     }
-    let focus = a.cut_right(118.0);
-    let m = st.cfg.home.focus_minutes;
-    ui.button(focus, Some(g::FOCUS), &format!("{} {m}", tr("Focus")), Kind::Primary, Act::Focus);
-    a.cut_right(8.0);
-    for n in [15, 5] {
-        ui.button(a.cut_right(if n > 9 { 62.0 } else { 55.0 }), None, &format!("{n} min"), Kind::Normal, Act::Timer(n * 60)).label = format!("{} {n} min", tr("Timer"));
+    let h = &st.cfg.home;
+    let open = st.timer_setup;
+    let toggle = a.cut_right(30.0);
+    ui.icon_button(toggle, if open { g::UP } else { g::DOWN }, tr("Timer and focus"), Act::TimerSetup).role = Role::Toggle(open);
+    a.cut_right(6.0);
+    let focus = a.cut_right(114.0);
+    let focus_label = if h.focus_break > 0 { format!("{} / {}", h.focus_minutes, h.focus_break) } else { format!("{} {}", tr("Focus"), h.focus_minutes) };
+    ui.button(focus, Some(g::FOCUS), &focus_label, Kind::Primary, Act::Focus).label = format!("{} {} min", tr("Focus"), h.focus_minutes);
+    a.cut_right(6.0);
+    for n in [h.quick_timers[1], h.quick_timers[0]] {
+        let short = Home::short_minutes(n);
+        let w = (ui.p.measure(&short, 13.0, 600) + 18.0).clamp(44.0, 62.0);
+        ui.button(a.cut_right(w), None, &short, Kind::Normal, Act::Timer(n * 60)).label = format!("{} {n} min", tr("Timer"));
         a.cut_right(6.0);
     }
     ui.spot(a, tr("Set a timer"), 10.0, Act::Field(Field::Timer)).role = Role::Field;
     ui.p.icon(g::TIMER, a.cut_left(20.0), 15.0, c.dim);
     a.cut_left(6.0);
     ui.edit(a, Field::Timer, tr("Timer: 1h 30…"), 13.0);
+
+    if open {
+        card.cut_top(8.0);
+        ui.p.fill(card.cut_top(1.0), 0.0, c.line);
+        card.cut_top(9.0);
+        let presets: Vec<(String, bool, Act)> = [
+            ("25 / 5".to_string(), h.focus_minutes == 25 && h.focus_break == 5, Act::Set(Rc::new(|c| (c.home.focus_minutes, c.home.focus_break) = (25, 5)))),
+            ("52 / 17".to_string(), h.focus_minutes == 52 && h.focus_break == 17, Act::Set(Rc::new(|c| (c.home.focus_minutes, c.home.focus_break) = (52, 17)))),
+            ("90 / 20".to_string(), h.focus_minutes == 90 && h.focus_break == 20, Act::Set(Rc::new(|c| (c.home.focus_minutes, c.home.focus_break) = (90, 20)))),
+            (tr("No break").to_string(), h.focus_break == 0, Act::Set(Rc::new(|c| c.home.focus_break = 0))),
+        ]
+        .into();
+        ui.segments(card.cut_top(30.0), &presets);
+        card.cut_top(8.0);
+        let row2 = card.cut_top(30.0).columns(2, 12.0);
+        stepper_row(
+            ui,
+            row2[0],
+            tr("Focus"),
+            &Home::short_minutes(h.focus_minutes),
+            Act::Set(Rc::new(|c| c.home.focus_minutes = Home::step_minutes(c.home.focus_minutes, false, 1, 240))),
+            Act::Set(Rc::new(|c| c.home.focus_minutes = Home::step_minutes(c.home.focus_minutes, true, 1, 240))),
+        );
+        let break_val = if h.focus_break == 0 { "—".to_string() } else { Home::short_minutes(h.focus_break) };
+        stepper_row(
+            ui,
+            row2[1],
+            tr("Break"),
+            &break_val,
+            Act::Set(Rc::new(|c| c.home.focus_break = Home::step_minutes(c.home.focus_break, false, 0, 60))),
+            Act::Set(Rc::new(|c| c.home.focus_break = Home::step_minutes(c.home.focus_break, true, 0, 60))),
+        );
+        card.cut_top(8.0);
+        let mut row3 = card.cut_top(30.0);
+        ui.text(tr("Quick timers"), row3.cut_left(136.0), 12.5, 400, c.dim);
+        let q = row3.columns(2, 10.0);
+        stepper(
+            ui,
+            q[0],
+            &Home::short_minutes(h.quick_timers[0]),
+            tr("Quick timers"),
+            Act::Set(Rc::new(|c| c.home.quick_timers[0] = Home::step_minutes(c.home.quick_timers[0], false, 1, 180))),
+            Act::Set(Rc::new(|c| c.home.quick_timers[0] = Home::step_minutes(c.home.quick_timers[0], true, 1, 180))),
+        );
+        stepper(
+            ui,
+            q[1],
+            &Home::short_minutes(h.quick_timers[1]),
+            tr("Quick timers"),
+            Act::Set(Rc::new(|c| c.home.quick_timers[1] = Home::step_minutes(c.home.quick_timers[1], false, 1, 180))),
+            Act::Set(Rc::new(|c| c.home.quick_timers[1] = Home::step_minutes(c.home.quick_timers[1], true, 1, 180))),
+        );
+    }
+}
+
+fn stepper_row(ui: &mut Ui, mut r: Rect, label: &str, value: &str, down: Act, up: Act) {
+    let c = ui.c;
+    let ctrl = r.cut_right(116.0);
+    ui.text(label, r, 12.5, 400, c.dim);
+    stepper(ui, ctrl, value, label, down, up);
+}
+
+fn stepper(ui: &mut Ui, r: Rect, value: &str, name: &str, down: Act, up: Act) {
+    let c = ui.c;
+    ui.p.fill(r, 10.0, c.well);
+    let mut a = r.inset(3.0, 3.0);
+    let minus = a.cut_left(24.0);
+    let plus = a.cut_right(24.0);
+    ui.button(minus, None, "−", Kind::Normal, down).detail = name.into();
+    ui.button(plus, None, "+", Kind::Normal, up).detail = name.into();
+    ui.center(value, a, 12.5, 600, c.text);
 }
 
 fn rows(st: &State, t: Tab) -> usize {

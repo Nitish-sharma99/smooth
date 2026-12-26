@@ -43,6 +43,19 @@ pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
     windows.iter().find(|w| **w == active).or(windows.first()).copied()
 }
 
+/// Remove a tile from both Alt+Tab lists. Keep the same window selected if it
+/// survives, otherwise prefer the following window and fall back to the last.
+pub fn remove_switch_window(all: &mut Vec<isize>, visible: &mut Vec<isize>, selected: &mut usize, hwnd: isize) -> bool {
+    let Some(i) = visible.iter().position(|h| *h == hwnd) else { return false };
+    visible.remove(i);
+    all.retain(|h| *h != hwnd);
+    if i < *selected {
+        *selected -= 1;
+    }
+    *selected = (*selected).min(visible.len().saturating_sub(1));
+    true
+}
+
 /// What is left of `tasks` for a screen that shows only its own windows. `pins`: whether pinned apps stay without one.
 pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Task> {
     let own = tasks.iter().map(|t| Task { id: t.id.clone(), windows: t.windows.iter().copied().filter(|w| here(*w)).collect(), pinned: t.pinned });
@@ -119,6 +132,24 @@ pub fn media_owner<'a>(source: &str, windows: impl Iterator<Item = (&'a str, &'a
     by_exe.all(|id| id == first).then_some(first)
 }
 
+/// A media source uses an app id or an executable name. The mixer uses full
+/// paths and reserves the empty path for system sounds. Never guess by activity.
+pub fn media_audio<'a>(source: &str, sessions: impl Iterator<Item = &'a str>, apps: impl Iterator<Item = (&'a str, &'a str)> + Clone, package: &str) -> Option<&'a str> {
+    if source.is_empty() {
+        return None;
+    }
+    let file = source.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("exe"));
+    let in_package = |exe: &str| !package.is_empty() && exe.split_at_checked(package.len()).is_some_and(|(dir, rest)| dir.eq_ignore_ascii_case(package) && rest.starts_with('\\'));
+    let mut matches = sessions.filter(|exe| !exe.is_empty()).filter(|exe| {
+        source.eq_ignore_ascii_case(exe)
+            || file && exe.rsplit('\\').next().is_some_and(|name| source.eq_ignore_ascii_case(name))
+            || apps.clone().any(|(id, path)| source.eq_ignore_ascii_case(id) && exe.eq_ignore_ascii_case(path))
+            || in_package(exe)
+    });
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
+}
+
 /// Something pinned to the Windows taskbar.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shortcut {
@@ -186,6 +217,24 @@ mod tests {
         let id = "steam://rungameid/10";
         assert!(same_steam_game("Shortcut", "Game", id, "Game"));
         assert!(!same_steam_game("Shortcut", "Other", id, "Game"));
+    }
+    #[test]
+    fn closing_filtered_windows_preserves_the_selection() {
+        let mut all = vec![1, 2, 3, 4, 5, 6];
+        let mut visible = vec![1, 3, 4, 6];
+        let mut selected = 1;
+        assert!(remove_switch_window(&mut all, &mut visible, &mut selected, 1));
+        assert_eq!(visible[selected], 3);
+        assert!(!remove_switch_window(&mut all, &mut visible, &mut selected, 1));
+        assert!(remove_switch_window(&mut all, &mut visible, &mut selected, 3));
+        assert_eq!(visible[selected], 4);
+        selected = 1;
+        assert!(remove_switch_window(&mut all, &mut visible, &mut selected, 6));
+        assert_eq!(visible[selected], 4);
+        assert!(remove_switch_window(&mut all, &mut visible, &mut selected, 4));
+        assert!(visible.is_empty());
+        assert_eq!(selected, 0);
+        assert_eq!(all, [2, 5]);
     }
     #[test]
     fn a_message_shows_the_window_in_use() {
@@ -277,6 +326,24 @@ mod tests {
         assert_eq!(media_owner(work.2, windows.into_iter()), None);
         assert_eq!(media_owner("BROWSER.exe", [work, work].into_iter()), Some("work.lnk"));
         assert_eq!(media_owner("", [("task", "", "")].into_iter()), None);
+    }
+
+    #[test]
+    fn music_volume_only_targets_an_unambiguous_app() {
+        let player = r"C:\Apps\Player.exe";
+        let other = r"D:\Tools\Player.exe";
+        let paths = ["", player, other, r"C:\Apps2\Game.exe"];
+        let apps = [("Music.App", player), ("Browser", other)];
+        let find = |id, dir| media_audio(id, paths.into_iter(), apps.into_iter(), dir);
+        assert_eq!(find("music.app", ""), Some(player));
+        assert_eq!(find(other, ""), Some(other));
+        assert_eq!(find("Store!Music", r"C:\Apps"), Some(player));
+        assert_eq!(find("player.exe", ""), None);
+        assert_eq!(find("", ""), None);
+        assert_eq!(find("Unknown", ""), None);
+        assert_eq!(media_audio("PLAYER.EXE", ["", player].into_iter(), apps.into_iter(), ""), Some(player));
+        assert_eq!(media_audio("Music.App", [""].into_iter(), [("Music.App", "")].into_iter(), ""), None);
+        assert_eq!(media_audio("Store!Music", [player, r"C:\Apps\Other.exe"].into_iter(), apps.into_iter(), r"C:\Apps"), None);
     }
 
     #[test]

@@ -2,6 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
+pub use smooth_core::config::Page;
 use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
@@ -71,22 +72,11 @@ pub enum Menu {
     Tray(Option<u32>, String),
 }
 
+/// What goes back to how it came.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Page {
-    General,
-    Look,
-    Bar,
-    Home,
-    Search,
-    Alerts,
-    Keys,
-    Ai,
-    Feeds,
-    Privacy,
-    About,
-}
-impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+pub enum Reset {
+    Page(Page),
+    All,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -130,6 +120,7 @@ pub enum Slide {
 pub enum Session {
     Lock,
     Sleep,
+    Hibernate,
     SignOut,
     Restart,
     ShutDown,
@@ -137,6 +128,14 @@ pub enum Session {
 
 /// A change to the settings.
 pub type Change = Rc<dyn Fn(&mut Config)>;
+
+/// Which programs of Claude tell its limits. Claude Code has to be connected; the app is read as well then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Claude {
+    Off,
+    App,
+    Code,
+}
 
 /// What happens when something is clicked.
 #[derive(Clone)]
@@ -161,12 +160,14 @@ pub enum Act {
     EndTask(String),
     EndProcess(u32),
     Window(isize),
+    ShowDesktop,
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
     Focus,
     TimerPause,
     TimerStop,
+    TimerSetup,
     Tab(Tab),
     /// Copy it and put it where the user was writing.
     Paste(u64),
@@ -196,11 +197,14 @@ pub enum Act {
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
+    NightLight,
     Connect(String, bool),
     Disconnect,
     Output(String),
     Mixer,
     Mute,
+    /// Mute all microphones, or none.
+    Mic(bool),
     MuteApp(String, bool),
     Mode(os::power::Mode),
     Plan(u128),
@@ -213,8 +217,11 @@ pub enum Act {
     Copy(String),
     Town(Town),
     Set(Change),
+    /// Ask before putting settings back.
+    AskReset(Reset),
+    Reset(Reset),
     Autostart(bool),
-    ClaudeSetup,
+    Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -248,6 +255,10 @@ pub struct Timer {
     pub ends: Instant,
     pub paused: Option<Duration>,
     pub focus: bool,
+    /// Break countdown that follows a focus block; alerts stay unmuted during a break.
+    pub is_break: bool,
+    /// Break duration in seconds started automatically when this focus block finishes (`0` = none).
+    pub break_after: i64,
 }
 impl Timer {
     pub fn left(&self) -> Duration {
@@ -363,17 +374,23 @@ pub struct State {
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
+    /// Which screen has the user's attention.
+    pub presence: smooth_core::presence::Presence,
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
+    /// Windows has hibernation switched on and offers it in its power menu.
+    pub can_hibernate: bool,
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
+    pub night_light: Option<bool>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
+    pub gpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
 
@@ -407,6 +424,7 @@ pub struct State {
     pub tab: Tab,
     pub day: Date,
     pub month: bool,
+    pub timer_setup: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
@@ -423,6 +441,8 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// The settings ask whether to put this back.
+    pub resetting: Option<Reset>,
 }
 
 impl State {
@@ -453,16 +473,20 @@ impl State {
             players: vec![],
             cover: None,
             levels: Default::default(),
+            presence: Default::default(),
             sound: Default::default(),
             mixer: false,
             net: Default::default(),
             battery: None,
+            can_hibernate: false,
             screens: vec![],
             mode: None,
+            night_light: None,
             plans: vec![],
             in_use: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),
+            gpu: Default::default(),
             traffic: Default::default(),
             top: vec![],
             notes: vec![],
@@ -490,6 +514,7 @@ impl State {
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
+            timer_setup: false,
             drafts: Default::default(),
             field: None,
             results: vec![],
@@ -503,7 +528,11 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            resetting: None,
         }
+    }
+    pub fn bar_disk(&self) -> Option<&os::stats::Disk> {
+        self.cfg.bar.shown_disk(&self.stats.disks, |d| d.letter)
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)
@@ -518,6 +547,20 @@ impl State {
     }
     pub fn clock(&self, minutes: i64) -> String {
         smooth_core::date::clock(minutes, self.h24())
+    }
+    pub fn bar_clock(&self) -> String {
+        if self.cfg.general.clock_seconds {
+            smooth_core::date::clock_seconds(self.now, self.h24())
+        } else {
+            self.clock(minutes(self.now))
+        }
+    }
+    pub fn bar_clock_sample(&self) -> String {
+        if self.cfg.general.clock_seconds {
+            smooth_core::date::clock_seconds(20 * 3600 + 48 * 60 + 48, self.h24())
+        } else {
+            self.clock(20 * 60)
+        }
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
@@ -579,6 +622,10 @@ impl State {
         } else {
             own
         }
+    }
+    /// Nobody works on that screen, so nothing there should catch the eye.
+    pub fn rests(&self, monitor: isize) -> bool {
+        self.cfg.look.rest_elsewhere && self.presence.on().is_some_and(|m| m != monitor)
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
@@ -653,6 +700,16 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_screens_without_work_rest() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        st.presence.look(None, 1);
+        assert!(!st.rests(1) && !st.rests(2), "not unless asked for");
+        st.cfg.look.rest_elsewhere = true;
+        assert!(!st.rests(1) && st.rests(2));
+        st.presence = Default::default();
+        assert!(!st.rests(1) && !st.rests(2), "nobody knows yet");
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });

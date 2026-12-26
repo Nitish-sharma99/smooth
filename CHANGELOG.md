@@ -3,6 +3,40 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.0
+
+### New
+
+- Slider value readouts (Settings → Appearance → Numbers on the sliders, `[look] numbers = true`) for volume, brightness, mixer, glass tint, and app icon size (#157).
+- Per-app volume slider and mute on the Home music card (#582), and click the album cover or track title to focus or launch the player (#575).
+- Optional seconds on the bar clock (#138), optional glass shadows toggle (#357), and per-page or full settings reset with confirmation (#437).
+- AI plan limits: explicit "% left" / "% used" labels and named window tooltips (#281), local Claude desktop app usage history (#520), and optional Antigravity CLI limits (`[ai] antigravity = false`, #444).
+- Hardware monitoring: optional GPU island with load, VRAM, temperature, engines, and top apps (#286), optional CPU clock readout (#594), selectable Disk drive and large-drive warning thresholds (#442, #251), grouped parent-app CPU and memory usage (#343), and optional Bluetooth audio battery ring (#530).
+- Quick settings and productivity: one-click mute all microphones (#436), direct Windows Night light toggle (#230), Hibernate in the Power menu and Start search (#340), optional Show desktop island (#463), and Pomodoro focus breaks with configurable quick timers (#454).
+- Clipboard, Start, and Alt+Tab: dedicated Colours tab with RGB/HSL CSS copy (#445), Clear button and inline Copy/Keep/Delete row actions (#554), secret and API-key skipping (#452), close (×) button on Alt+Tab window cards (#574), and "Show again" for hidden apps in Start (#307).
+- Keyboard shortcuts: Ctrl+Esc opens Start (#588), Ctrl+Win+V opens the volume mixer (#556), and Win+N toggles Notifications (#531).
+- Privacy and calm motion: hide pill pop-ups while presenting or in full screen (#453), and rest titles and music bars on inactive screens (#510).
+
+### Better
+
+- CPU usage reads Windows % Processor Utility to match Task Manager (#511).
+- Search matches apps by executable name, skips noisy build folders, and handles single-character typos (#451, #180).
+- The auto-updater targets `Nitish-sharma99/smooth` and rejects upstream `fursonek/smooth` URLs so customized builds are never overwritten.
+
+### Fixed
+
+- Fixed power overlay ABI and laptop AC/DC brightness policy (#532), Wi-Fi interface selection and WPA3/WPA2/WPA/Open profile creation (#539), and power/brightness refresh on wake or power changes (#560).
+- Fixed Alt+Tab focus release for games (#543), Alt+Tab thumbnail flicker and edge glow spam (#598), and Start popup leaks on Win shortcuts and modifier releases (#546, #581).
+- Fixed empty input overlay visibility (#550), false fullscreen detection from overlay width (#526), Explorer taskbar auto-hide recovery (#552), Settings staying open on focus loss (#522), Start shortcut deduplication (#157), and URL parsing edge cases (#515).
+
+Thank you to @fursonek and the contributors whose work was integrated or adapted: @desmonub (#157, #281), @Sypho144iq (#451, #452, #453, #454), @BlackSoul1337 (#510, #520), @Istiak-ahamed (#515), @vijaydotin (#511, #522), @yanyuweiyang (#526).
+
+More contributors: @dxrk666 (#532, #539, #550, #560), @C4LLZ (#543), @Incognito391 (#546, #598), @ssh-gaurav (#552, #556), @9050nasser (#581), @andrushikk (#574, #582), @pavelsiller (#575, #588, #594), @edeyow (#138), @ipadairm2 (#357).
+
+Also: @daviddimi (#436, #437), @vaszuevvas-coder (#444), @Darriault (#577), @X1nDi (#230, #286), @feelvm (#343), @cremedebacuri (#442), @networkchannel (#251), @MMETehrani (#530, #531), @4i8 (#554), @Devilkil (#445), @VitorAf0nso (#180), @Ravindusasanka1 (#340), @damian5602 (#463), @uqruu8 (#307).
+
+Built from `fursonek/smooth` under GNU GPL-3.0-only (`LICENSE`, with MIT / Apache-2.0 for `motion`, `shapes`, and `compose`). See `docs/INTEGRATION_LOG.md` for full details.
+
 ## 0.5.1
 
 ### New

@@ -176,6 +176,13 @@ pub fn icon(h: isize) -> Option<Pixels> {
 pub fn foreground() -> isize {
     unsafe { id(GetForegroundWindow()) }
 }
+/// The screen a window is on. The desktop and the taskbar count for none, they are on every one.
+pub fn screen_of(h: isize) -> Option<isize> {
+    let w = hwnd(h);
+    let own = !matches!(class(w).as_str(), "" | "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd");
+    let m = unsafe { MonitorFromWindow(w, MONITOR_DEFAULTTONULL) };
+    (own && !m.is_invalid()).then_some(m.0 as isize)
+}
 /// The window itself, or the main one if it is a dialog of it.
 pub fn root_owner(h: isize) -> isize {
     unsafe { id(GetAncestor(hwnd(h), GA_ROOTOWNER)) }
@@ -452,6 +459,10 @@ pub fn shell_overlay(h: isize) -> bool {
 /// Windows itself says a full-screen game is running.
 pub fn game_running() -> bool {
     unsafe { SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN) }
+}
+/// Windows says a presentation or full-screen app asks pop-ups to wait. Called on demand, never polled.
+pub fn presenting() -> bool {
+    unsafe { SHQueryUserNotificationState().is_ok_and(|s| matches!(s, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)) }
 }
 /// Windows keeps a list of the games it has seen, for its Game Bar and Game Mode. It knows those that come from no shop
 /// and those that fill the screen with an ordinary window. `exe` is a full path in small letters.

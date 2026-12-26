@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{CpuShows, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, span, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, tr, weekday_short};
@@ -76,7 +76,11 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
-        s.tip = (i == Island::Ai && st.cfg.ai.detail == Detail::Rings).then(|| s.detail.clone());
+        s.tip = match i {
+            Island::Ai => Some(s.detail.clone()),
+            Island::ShowDesktop => Some(s.label.clone()),
+            _ => None,
+        };
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
 }
@@ -86,16 +90,23 @@ fn detail(st: &State, i: Island) -> String {
     let s = &st.stats;
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
-        Island::Cpu => percent(s.cpu),
-        Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
+        Island::Cpu => {
+            if st.cfg.bar.cpu == CpuShows::Both && s.cpu_mhz > 0 {
+                format!("{}  {:.1} GHz", percent(s.cpu), s.cpu_mhz as f32 / 1000.0)
+            } else {
+                percent(s.cpu)
+            }
+        }
+        Island::Gpu => s.gpu.first().map_or_else(|| tr("Not available").into(), |x| percent(x.1)),
+        Island::Disk => st.bar_disk().map_or_else(String::new, |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{}: {} {}", d.letter, bytes(d.free), tr("free")),
             DiskShows::Activity => format!("{}: {} {}", d.letter, percent(d.busy), tr("active")),
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
-            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
-            let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
-            what + &all.join(", ")
+            // Which limit the ring stands for changes with time, so it is named.
+            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}: {}", p.name, super::widgets::window_name(&w), st.cfg.ai.says(w.used))).collect();
+            all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         _ => String::new(),
@@ -129,12 +140,14 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         }),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
+        Island::Gpu => w("Graphics processor"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray => None,
     }
 }
@@ -147,6 +160,20 @@ fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth
 
 pub fn percent(v: f32) -> String {
     format!("{}%", (v.clamp(0.0, 1.0) * 100.0).round() as u32)
+}
+pub fn disk_color(c: &Palette, free: u64, total: u64) -> Color {
+    if total == 0 {
+        return c.accent;
+    }
+    const GB: u64 = 1_000_000_000;
+    let used = 1.0 - free as f32 / total as f32;
+    if (used > 0.95 && free < 20 * GB) || (used > 0.90 && free < 10 * GB) {
+        c.bad
+    } else if (used > 0.90 && free < 40 * GB) || (used > 0.85 && free < 25 * GB) {
+        c.warn
+    } else {
+        c.accent
+    }
 }
 pub fn load_color(c: &Palette, v: f32) -> Color {
     if v > 0.92 {
@@ -165,22 +192,18 @@ pub fn load_track(c: &Palette, v: f32) -> Color {
         c.track
     }
 }
-/// How far a limit is used, in words.
-pub fn limit(ai: &Ai, used: f32) -> String {
-    let p = percent(ai.shown(used / 100.0));
-    match ai.count {
-        Count::Left => tr("{} left").replace("{}", &p),
-        Count::Used => p,
-    }
-}
 pub fn speed(v: f64) -> String {
     format!("{}/s", bytes(v as u64))
 }
 
 fn gauge(f: &mut Flow, v: f32, glyph: char) {
+    let col = load_color(&f.c, v);
+    gauge_colored(f, v, glyph, col);
+}
+fn gauge_colored(f: &mut Flow, v: f32, glyph: char, col: Color) {
     let c = f.c;
     f.add(24.0, |ui, r| {
-        ui.p.ring(r.cx(), r.cy(), 11.0, 2.4, v, load_color(&c, v), c.track);
+        ui.p.ring(r.cx(), r.cy(), 11.0, 2.4, v, col, c.track);
         ui.p.icon(glyph, r, 10.0, c.dim);
     });
 }
@@ -262,6 +285,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -284,12 +308,17 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
+            // Whoever is in a call reaches for it in a hurry, so it is a button of its own.
+            let quiet = st.sound.mic == Some(true);
+            if quiet || !st.in_use.microphone.is_empty() {
+                let act = if st.sound.mic.is_some() { Act::Mic(!quiet) } else { Act::Toggle(What::Quick(Quick::Main)) };
+                let app = st.in_use.microphone.first().map_or(String::new(), |m| format!("{} {}", st.app_name(m), tr("is listening")));
+                chunk(f, if quiet { tr("Unmute microphone") } else { tr("Mute microphone") }, app, act, &mut |f| {
+                    f.icon(if quiet { g::MIC_OFF } else { g::MIC }, 14.0, if quiet { c.bad } else { c.warn })
+                });
+            }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
-                if !st.in_use.microphone.is_empty() {
-                    f.icon(g::MIC, 13.0, c.warn);
-                    f.gap(7.0);
-                }
                 if !st.in_use.camera.is_empty() {
                     f.icon(g::CAMERA, 13.0, c.good);
                     f.gap(7.0);
@@ -304,11 +333,39 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&format!("{}%", b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
-            let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
+            if st.cfg.bar.bluetooth_battery {
+                let active_hp = st.sound.devices.iter().find(|d| d.id == st.sound.device && d.headphones).map(|d| d.name.as_str());
+                let bt_devs: Vec<_> = st.net.devices.iter().map(|d| smooth_core::bt::BtDevice { name: &d.name, connected: d.connected, battery: d.battery }).collect();
+                if let Some(bt) = smooth_core::bt::pick_battery(&bt_devs, active_hp) {
+                    let from = f.x;
+                    f.gap(4.0);
+                    let pct = bt.battery as f32 / 100.0;
+                    let (ring_col, track_col, icon_col) = if bt.battery <= 15 {
+                        (c.bad, c.bad.alpha(0.3), c.bad)
+                    } else if bt.battery <= 30 {
+                        (c.warn, c.warn.alpha(0.3), c.warn)
+                    } else {
+                        (c.good, c.track, c.text)
+                    };
+                    f.add(24.0, |ui, r| {
+                        ui.p.ring(r.cx(), r.cy(), 10.5, 2.3, pct, ring_col, track_col);
+                        ui.p.icon(g::HEADPHONES, r, 10.0, icon_col);
+                    });
+                    f.gap(4.0);
+                    let r = rect(from, 4.0, f.x - from, f.h - 8.0);
+                    if let Some(ui) = &mut f.ui {
+                        let s = ui.spot(r, &bt.tip, 16.0, Act::Toggle(What::Quick(Quick::Bluetooth)));
+                        s.alt = Act::Open(What::Menu(Menu::Bar));
+                        s.detail = bt.tip.clone();
+                        s.tip = Some(bt.tip);
+                    }
+                }
+            }
+            let now = smooth_core::i18n::long_date(day) + ", " + &st.bar_clock();
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
                 f.gap(7.0);
-                f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
+                f.sized(&st.bar_clock(), &st.bar_clock_sample(), 13.5, 600, c.text);
             });
             f.gap(6.0);
             return;
@@ -326,14 +383,23 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(6.0);
             f.sized(&bytes(s.mem_used), &bytes(s.mem_total), 12.5, 400, c.dim);
         }
-        Island::Cpu => {
-            let v = st.stats.cpu;
-            f.icon(g::CPU, 15.0, c.dim);
+        Island::Cpu | Island::Gpu => {
+            let gpu = i == Island::Gpu;
+            let load = if gpu { st.stats.gpu.first().map(|x| x.1) } else { Some(st.stats.cpu) };
+            let v = load.unwrap_or_default();
+            f.icon(if gpu { g::SCREEN } else { g::CPU }, 15.0, c.dim);
             f.gap(7.0);
-            f.sized(&percent(v), "88%", 13.0, 600, c.text);
+            f.sized(&load.map_or_else(|| "—".into(), percent), "88%", 13.0, 600, c.text);
+            if !gpu && st.cfg.bar.cpu == CpuShows::Both && st.stats.cpu_mhz > 0 {
+                f.gap(6.0);
+                f.sized(&format!("{:.1} GHz", st.stats.cpu_mhz as f32 / 1000.0), "8.8 GHz", 12.5, 400, c.dim);
+            }
             f.gap(8.0);
             f.add(52.0, |ui, r| {
-                let mut h: Vec<f32> = st.cpu.iter().copied().collect();
+                if load.is_none() {
+                    return;
+                }
+                let mut h: Vec<f32> = (if gpu { &st.gpu } else { &st.cpu }).iter().copied().collect();
                 while h.len() < 30 {
                     h.insert(0, 0.0);
                 }
@@ -341,21 +407,31 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             });
         }
         Island::Disk => {
-            let d = st.stats.disks.first().cloned().unwrap_or_default();
-            match st.cfg.bar.disk {
-                DiskShows::Free => {
-                    let v = if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 };
-                    gauge(f, v, g::DISK);
-                    f.gap(8.0);
-                    f.text(&bytes(d.free), 13.0, 600, c.text);
+            if let Some(d) = st.bar_disk() {
+                match st.cfg.bar.disk {
+                    DiskShows::Free => {
+                        let v = 1.0 - d.free as f32 / d.total.max(1) as f32;
+                        gauge_colored(f, v, g::DISK, disk_color(&c, d.free, d.total));
+                    }
+                    DiskShows::Activity => gauge(f, d.busy, g::DISK),
+                }
+                f.gap(8.0);
+                if st.stats.disks.len() > 1 || st.cfg.bar.disk_letter.is_some() {
+                    f.text(&format!("{}:", d.letter), 13.0, 600, c.text);
                     f.gap(5.0);
-                    f.text(tr("free"), 12.5, 400, c.dim);
                 }
-                DiskShows::Activity => {
-                    gauge(f, d.busy, g::DISK);
-                    f.gap(8.0);
-                    f.sized(&percent(d.busy), "88%", 13.0, 600, c.text);
+                match st.cfg.bar.disk {
+                    DiskShows::Free => {
+                        f.text(&bytes(d.free), 13.0, 600, c.text);
+                        f.gap(5.0);
+                        f.text(tr("free"), 12.5, 400, c.dim);
+                    }
+                    DiskShows::Activity => f.sized(&percent(d.busy), "88%", 13.0, 600, c.text),
                 }
+            } else {
+                f.icon(g::DISK, 15.0, c.dim);
+                f.gap(7.0);
+                f.text(tr("Disks"), 13.0, 600, c.text);
             }
         }
         Island::Network => {
@@ -599,7 +675,7 @@ fn pill(f: &mut Flow, st: &State) {
                 let full = ui.p.measure(&t.title, 13.0, 600);
                 let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
                 let style = Ui::style(13.0, 600, c.text, Align::Left);
-                if full > r.w && st.cfg.look.marquee && st.look.animations {
+                if full > r.w && st.cfg.look.marquee && st.look.animations && !st.rests(ui.ctx.monitor) {
                     ui.out.marquee = Some((title, t.title.clone(), style));
                 } else {
                     ui.p.text(&t.title, title, style);
@@ -609,7 +685,10 @@ fn pill(f: &mut Flow, st: &State) {
                 }
             });
             f.gap(14.0);
-            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+            f.add(26.0, |ui, r| {
+                ui.out.wave = Some((r.center(26.0, 20.0), music_color(st)));
+                ui.out.still = t.playing && st.look.animations && st.rests(ui.ctx.monitor);
+            });
             f.gap(16.0);
         }
         Pill::Timer => {
@@ -628,6 +707,8 @@ fn pill(f: &mut Flow, st: &State) {
                     tr("Paused")
                 } else if t.focus {
                     tr("Focus")
+                } else if t.is_break {
+                    tr("Break")
                 } else {
                     tr("Timer")
                 },
@@ -765,6 +846,39 @@ pub fn code(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn show_desktop_is_a_button_without_a_panel() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let st = State::new(Default::default(), look);
+        assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
+    }
+
+    #[test]
+    fn disk_details_follow_the_selected_letter_for_both_metrics() {
+        use super::*;
+        use smooth_platform::stats::Disk;
+        let cfg = smooth_core::config::Config::parse("[bar]\ndisk_letter = 'D'");
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let mut st = State::new(cfg, look);
+        st.stats.disks = vec![Disk { letter: 'A', ..Default::default() }, Disk { letter: 'D', free: 355 << 30, busy: 0.12, ..Default::default() }];
+        assert_eq!(detail(&st, Island::Disk), format!("D: 355 GB {}", tr("free")));
+        st.cfg.bar.disk = DiskShows::Activity;
+        assert_eq!(detail(&st, Island::Disk), format!("D: 12% {}", tr("active")));
+        st.stats.disks.clear();
+        assert!(detail(&st, Island::Disk).is_empty());
+    }
+
+    #[test]
+    fn disk_color_respects_free_space() {
+        const GB: u64 = 1_000_000_000;
+        let c = smooth_core::color::Palette::new(true, smooth_core::color::Color { r: 0.4, g: 0.5, b: 1.0, a: 1.0 }, 1.0);
+        assert_eq!(super::disk_color(&c, 91 * GB, 450 * GB), c.accent);
+        assert_eq!(super::disk_color(&c, 20 * GB, 200 * GB), c.warn);
+        assert_eq!(super::disk_color(&c, 8 * GB, 128 * GB), c.bad);
+        assert_eq!(super::disk_color(&c, 0, 0), c.accent);
+    }
+
     #[test]
     fn codes_are_split_in_half() {
         assert_eq!(super::spaced("482913"), "482 913");

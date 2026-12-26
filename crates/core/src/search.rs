@@ -79,6 +79,37 @@ fn word_score(q: &[char], low: &[char], start: &dyn Fn(usize) -> bool) -> Option
             (gaps <= n as i32).then_some(200 - gaps * 15)
         })
         .max()
+        // A slip of the fingers, below everything that was typed right.
+        .or_else(|| (n >= 4 && (0..low.len()).any(|i| low[i] == q[0] && start(i) && slip(&q[1..], &low[i + 1..], true))).then_some(80))
+}
+
+/// Whether `q` begins `name` but for one slip, if there is one to `spare`: a wrong letter, one too many,
+/// one left out, or two the wrong way round.
+fn slip(q: &[char], name: &[char], spare: bool) -> bool {
+    match (q, name) {
+        ([], _) => true,
+        ([_], []) => spare,
+        (_, []) => false,
+        ([a, q @ ..], [b, name @ ..]) if a == b => slip(q, name, spare),
+        _ if !spare => false,
+        _ => {
+            slip(&q[1..], &name[1..], false)
+                || slip(&q[1..], name, false)
+                || slip(q, &name[1..], false)
+                || (q.len() > 1 && name.len() > 1 && q[0] == name[1] && q[1] == name[0] && slip(&q[2..], &name[2..], false))
+        }
+    }
+}
+
+/// Executable name behind a shortcut (`C:\Windows\System32\cmd.exe` → `"cmd"`), ignoring generic wrappers.
+pub fn target_name(path: &str) -> Option<&str> {
+    let file = path.rsplit(['\\', '/']).next().filter(|f| !f.is_empty())?;
+    let (stem, ext) = file.rsplit_once('.')?;
+    if stem.is_empty() || !matches!(ext.to_ascii_lowercase().as_str(), "exe" | "msc" | "cpl") {
+        return None;
+    }
+    const WRAPPERS: [&str; 10] = ["update", "launcher", "rundll32", "msiexec", "javaw", "java", "wscript", "cscript", "conhost", "cmdow"];
+    (!WRAPPERS.contains(&stem.to_ascii_lowercase().as_str())).then_some(stem)
 }
 
 /// `yt lofi` and friends. Returns the label and the address.
@@ -162,5 +193,27 @@ mod tests {
         }
         assert_eq!(shortcut("yt lo fi").unwrap().1, "https://www.youtube.com/results?search_query=lo%20fi");
         assert_eq!(encode("zażółć"), "za%C5%BC%C3%B3%C5%82%C4%87");
+    }
+    #[test]
+    fn a_slip_of_the_fingers_still_finds_it() {
+        let apps = ["Google Chrome", "Discord", "Spotify", "Notepad", "Visual Studio Code"];
+        // Two the wrong way round, a wrong one, one too many, one left out.
+        for typed in ["chorme", "chrime", "chroome", "chome"] {
+            assert_eq!(best(typed, &apps), Some("Google Chrome"), "{typed}");
+        }
+        assert_eq!(best("sptify", &apps), Some("Spotify"));
+        assert_eq!(best("studoi", &apps), Some("Visual Studio Code"));
+        // Typed right always wins, two slips are one too many, and short words are taken at their word.
+        assert!(score("note", "Notepad") > score("nite", "Notepad"));
+        assert_eq!((best("chorem", &apps), best("dsi", &apps), best("xhrome", &apps)), (None, None, None));
+    }
+    #[test]
+    fn target_names() {
+        assert_eq!(target_name(r"C:\Windows\System32\cmd.exe"), Some("cmd"));
+        assert_eq!(target_name(r"C:\Windows\System32\services.msc"), Some("services"));
+        assert_eq!(target_name(r"C:\Users\me\AppData\Local\Discord\Update.exe"), None);
+        assert_eq!(target_name(r"C:\Windows\System32\rundll32.exe"), None);
+        assert_eq!(target_name(r"C:\Docs\notes.txt"), None);
+        assert_eq!(target_name(""), None);
     }
 }

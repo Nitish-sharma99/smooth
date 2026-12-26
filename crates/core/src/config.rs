@@ -1,6 +1,7 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::color::Color;
 use crate::feeds::Town;
+use crate::i18n::tr;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -48,6 +49,10 @@ choice!(
 choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
+);
+choice!(
+    /// What the processor island tells.
+    CpuShows { Usage, Both }
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
@@ -98,6 +103,7 @@ pub enum Island {
     Apps,
     Memory,
     Cpu,
+    Gpu,
     Disk,
     Network,
     Ai,
@@ -105,15 +111,49 @@ pub enum Island {
     ScreenTime,
     Wallpaper,
     Tray,
+    ShowDesktop,
 }
 
 impl Island {
-    pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray];
+    pub const ALL: &'static [Island] = &[
+        Island::Status,
+        Island::Pill,
+        Island::Apps,
+        Island::Memory,
+        Island::Cpu,
+        Island::Gpu,
+        Island::Disk,
+        Island::Network,
+        Island::Ai,
+        Island::Github,
+        Island::ScreenTime,
+        Island::Wallpaper,
+        Island::Tray,
+        Island::ShowDesktop,
+    ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
     }
+}
+
+/// The pages of the settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    General,
+    Look,
+    Bar,
+    Home,
+    Search,
+    Alerts,
+    Keys,
+    Ai,
+    Feeds,
+    Privacy,
+    About,
+}
+impl Page {
+    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -144,6 +184,7 @@ pub struct General {
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
     pub clock: Clock,
+    pub clock_seconds: bool,
     pub week_starts_monday: bool,
     pub welcomed: bool,
     /// Ask GitHub for new versions.
@@ -157,6 +198,7 @@ pub struct Look {
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
+    pub shadows: bool,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
@@ -165,6 +207,8 @@ pub struct Look {
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
+    /// Titles and the bars of the music rest on the screens where nobody works.
+    pub rest_elsewhere: bool,
     pub album_colour: bool,
 }
 
@@ -186,7 +230,12 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    pub cpu: CpuShows,
     pub disk: DiskShows,
+    /// None follows the first available drive, as before.
+    pub disk_letter: Option<char>,
+    /// Show battery ring for connected Bluetooth audio devices on the status island.
+    pub bluetooth_battery: bool,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -197,15 +246,23 @@ pub struct Bar {
 }
 
 impl Bar {
+    /// A missing drive may come back. Use the first one in the meantime, without changing the choice.
+    pub fn shown_disk<'a, T>(&self, disks: &'a [T], letter: impl Fn(&T) -> char) -> Option<&'a T> {
+        self.disk_letter.and_then(|wanted| disks.iter().find(|d| letter(d) == wanted)).or_else(|| disks.first())
+    }
+
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
         } else {
             self.tray_pins.push(key.to_owned());
-            if !self.order.contains(&Island::Tray) {
-                let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
-                self.order.insert(at, Island::Tray);
-            }
+            self.show_tray();
+        }
+    }
+    fn show_tray(&mut self) {
+        if !self.order.contains(&Island::Tray) {
+            let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
+            self.order.insert(at, Island::Tray);
         }
     }
 }
@@ -225,6 +282,45 @@ pub struct Home {
     pub notifications: bool,
     pub calendar: bool,
     pub focus_minutes: i64,
+    /// Break length in minutes started automatically after Focus ends (`0` = off).
+    pub focus_break: i64,
+    /// Two quick timer button durations in minutes shown on the Home panel.
+    pub quick_timers: [i64; 2],
+}
+
+impl Home {
+    /// Step a duration up or down cleanly (`1` min under 10, `5` min under 60, `15` min above).
+    pub fn step_minutes(cur: i64, up: bool, min: i64, max: i64) -> i64 {
+        let next = if up {
+            if cur == 0 && min == 0 {
+                5
+            } else if cur < 10 {
+                cur + 1
+            } else if cur < 60 {
+                ((cur / 5) + 1) * 5
+            } else {
+                ((cur / 15) + 1) * 15
+            }
+        } else if cur <= 10 {
+            cur - 1
+        } else if cur <= 60 {
+            ((cur - 1) / 5) * 5
+        } else {
+            ((cur - 1) / 15) * 15
+        };
+        next.clamp(min, max)
+    }
+    /// Compact duration label (`5m`, `15m`, `1h`, `1h 30`).
+    pub fn short_minutes(m: i64) -> String {
+        let m = m.max(0);
+        if m < 60 {
+            format!("{m}m")
+        } else if m % 60 == 0 {
+            format!("{}h", m / 60)
+        } else {
+            format!("{}h {:02}", m / 60, m % 60)
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -254,6 +350,8 @@ pub struct Alerts {
     pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
+    /// Hide notifications, login codes and screenshots from the pill during presentations and full screen.
+    pub quiet_when_presenting: bool,
     pub muted: Vec<String>,
 }
 
@@ -270,6 +368,8 @@ pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
+    /// Leave API keys, tokens and private keys out of the clipboard history.
+    pub skip_secrets: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -277,7 +377,11 @@ pub struct Feeds {
 pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
+    /// Read what the Claude app and Claude Code tell.
+    pub claude: bool,
     pub codex: bool,
+    /// Opt-in: runs `agy.exe usage --json` periodically when enabled.
+    pub antigravity: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -300,6 +404,7 @@ impl Default for General {
             media_keys: true,
             clips_key: true,
             clock: Clock::Auto,
+            clock_seconds: false,
             week_starts_monday: true,
             welcomed: false,
             updates: true,
@@ -312,12 +417,14 @@ impl Default for Look {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
+            shadows: true,
             accent: String::new(),
             font: String::new(),
             numbers: true,
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             marquee: true,
+            rest_elsewhere: false,
             album_colour: true,
         }
     }
@@ -337,7 +444,10 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
+            cpu: CpuShows::Usage,
             disk: DiskShows::Free,
+            disk_letter: None,
+            bluetooth_battery: true,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -348,7 +458,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25, focus_break: 0, quick_timers: [5, 15] }
     }
 }
 impl Default for WeatherCfg {
@@ -363,7 +473,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, quiet_when_presenting: false, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -373,13 +483,13 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], clipboard: true, skip_secrets: true }
     }
 }
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, claude: true, codex: true, antigravity: false, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -389,6 +499,16 @@ impl Ai {
             Count::Left => 1.0 - used,
             Count::Used => used,
         }
+    }
+    /// The same in words, for a limit of which `used` per cent are gone: "62% used" or "38% left".
+    /// A number on its own could be read either way.
+    pub fn says(&self, used: f32) -> String {
+        let n = (self.shown(used / 100.0).clamp(0.0, 1.0) * 100.0).round() as u32;
+        let words = match self.count {
+            Count::Left => tr("{} left"),
+            Count::Used => tr("{} used"),
+        };
+        words.replace("{}", &format!("{n}%"))
     }
 }
 impl Config {
@@ -426,9 +546,57 @@ impl Config {
         c.repair();
         c
     }
+    /// Put back what one page of the settings shows. What is arranged elsewhere stays: pins, icons that
+    /// were chosen, programs that count as games.
+    pub fn reset(&mut self, page: Page) {
+        let new = Config::default();
+        match page {
+            Page::General => {
+                let old = &self.general;
+                self.general =
+                    General { win_key: old.win_key, alt_tab: old.alt_tab, media_keys: old.media_keys, clips_key: old.clips_key, updates: old.updates, welcomed: old.welcomed, ..new.general };
+                self.games.step_aside = new.games.step_aside;
+            }
+            Page::Look => self.look = new.look,
+            Page::Bar => {
+                let old = std::mem::take(&mut self.bar);
+                self.bar = Bar { pins: old.pins, icons: old.icons, start_pins: old.start_pins, tray_pins: old.tray_pins, ..new.bar };
+                if !self.bar.tray_pins.is_empty() {
+                    self.bar.show_tray();
+                }
+            }
+            Page::Home => self.home = new.home,
+            Page::Search => self.search = new.search,
+            Page::Alerts => {
+                self.alerts = Alerts { quiet_when_presenting: self.alerts.quiet_when_presenting, ..new.alerts };
+            }
+            Page::Keys => {
+                let (g, n) = (&mut self.general, new.general);
+                (g.win_key, g.alt_tab, g.media_keys, g.clips_key) = (n.win_key, n.alt_tab, n.media_keys, n.clips_key);
+            }
+            Page::Ai => {
+                self.ai = new.ai;
+                // Its island is switched on that page too.
+                if !self.bar.order.contains(&Island::Ai) {
+                    self.bar.order.push(Island::Ai);
+                }
+            }
+            Page::Feeds => {
+                self.weather = new.weather;
+                self.feeds = Feeds { clipboard: self.feeds.clipboard, skip_secrets: self.feeds.skip_secrets, ..new.feeds };
+            }
+            Page::Privacy => {
+                self.feeds.clipboard = new.feeds.clipboard;
+                self.feeds.skip_secrets = new.feeds.skip_secrets;
+                self.alerts.quiet_when_presenting = new.alerts.quiet_when_presenting;
+            }
+            Page::About => self.general.updates = new.general.updates,
+        }
+    }
     pub fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
+        self.bar.disk_letter = self.bar.disk_letter.filter(char::is_ascii_alphabetic).map(|l| l.to_ascii_uppercase());
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
@@ -441,6 +609,10 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.home.focus_break = self.home.focus_break.clamp(0, 60);
+        for m in &mut self.home.quick_timers {
+            *m = (*m).clamp(1, 180);
+        }
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -476,8 +648,39 @@ mod tests {
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
+        assert!(Config::default().look.shadows);
+        assert!(!Config::parse("[look]\nshadows = false").look.shadows);
+        assert!(Config::default().bar.bluetooth_battery);
+        assert!(!Config::parse("[bar]\nbluetooth_battery = false").bar.bluetooth_battery);
+        assert_eq!(Config::default().bar.cpu, CpuShows::Usage);
+        assert_eq!(Config::parse("[bar]\ncpu = \"both\"").bar.cpu, CpuShows::Both);
         c.bar.floating_panels = true;
+        c.look.shadows = false;
+        c.bar.bluetooth_battery = false;
+        c.bar.cpu = CpuShows::Both;
+        assert!(!c.bar.order.contains(&Island::ShowDesktop));
+        c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn disk_choice_follows_the_letter_and_survives_a_missing_drive() {
+        let mut c = Config::parse("[bar]\ndisk = 'activity'");
+        let shown = |bar: &Bar, drives: &[char]| bar.shown_disk(drives, |d| *d).copied();
+        assert_eq!(shown(&c.bar, &['A', 'C']), Some('A'));
+        c.bar.disk_letter = Some('D');
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(saved.bar.disk, DiskShows::Activity);
+        assert_eq!(shown(&saved.bar, &['A', 'C', 'D']), Some('D'));
+        assert_eq!(shown(&saved.bar, &['C']), Some('C'));
+        assert_eq!(shown(&saved.bar, &[]), None);
+        assert_eq!(shown(&saved.bar, &['C', 'D']), Some('D'));
+    }
+
+    #[test]
+    fn disk_letters_are_uppercase_or_unset() {
+        assert_eq!(Config::parse("[bar]\ndisk_letter = 'd'").bar.disk_letter, Some('D'));
+        assert_eq!(Config::parse("[bar]\ndisk_letter = '?'").bar.disk_letter, None);
     }
 
     #[test]
@@ -507,6 +710,152 @@ mod tests {
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
     }
+    /// Settings in which nothing is as it came.
+    fn all_changed() -> Config {
+        Config::parse(
+            r##"
+[general]
+language = "pl"
+name = "Ola"
+size = "large"
+replace_taskbar = false
+win_key = false
+alt_tab = false
+media_keys = false
+clips_key = false
+clock = "h12"
+clock_seconds = true
+week_starts_monday = false
+welcomed = true
+updates = false
+[look]
+theme = "dark"
+glass = "solid"
+tint = 0.3
+shadows = false
+accent = "#7aa2f7"
+font = "Arial"
+numbers = false
+style = "calm"
+speed = "snappy"
+marquee = false
+rest_elsewhere = true
+album_colour = false
+[bar]
+edge = "top"
+order = ["pill", "apps", "status"]
+all_screens = false
+apps_on = "own"
+floating_panels = true
+hide = "covered"
+reserve_space = false
+icon_size = 20.0
+magnify = false
+middle_click_closes = true
+labels = false
+cpu = "both"
+disk = "activity"
+disk_letter = "D"
+bluetooth_battery = false
+pins = ["a"]
+hidden_apps = ["b"]
+start_pins = ["c"]
+tray_pins = ["g"]
+[bar.icons]
+a = "x.png"
+[home]
+media = false
+timer = false
+stash = false
+todo = false
+notifications = false
+calendar = false
+focus_minutes = 45
+focus_break = 5
+quick_timers = [10, 20]
+[weather]
+units = "fahrenheit"
+town = { name = "Ruse", region = "BG", lat = 43.8, lon = 25.9 }
+[search]
+engine = "bing"
+files = false
+recent = false
+all_apps = false
+[alerts]
+do_not_disturb = true
+in_pill = false
+codes = false
+seconds = 10
+agents = "all"
+shots = false
+quiet_when_presenting = true
+muted = ["d"]
+[games]
+step_aside = false
+exes = ["e.exe"]
+[feeds]
+github = "ola"
+calendars = ["https://x/y.ics"]
+clipboard = false
+skip_secrets = false
+[ai]
+t3 = false
+claude = false
+codex = false
+antigravity = true
+sources = ["f.json"]
+number = "week"
+count = "used"
+detail = "names"
+warn = false
+[ai.accounts]
+claude = "hidden"
+"##,
+        )
+    }
+    /// Every value by its path, so that two settings can be compared.
+    fn values(c: &Config) -> BTreeMap<String, String> {
+        let t = toml::Table::try_from(c).unwrap();
+        t.iter().flat_map(|(s, v)| v.as_table().unwrap().iter().map(move |(k, v)| (format!("{s}.{k}"), v.to_string()))).collect()
+    }
+    #[test]
+    fn all_pages_together_put_everything_back() {
+        let was = all_changed();
+        for (k, v) in values(&Config::default()) {
+            assert_ne!(values(&was).get(&k), Some(&v), "{k} should be changed for this test");
+        }
+        let mut c = was.clone();
+        Page::ALL.into_iter().for_each(|p| c.reset(p));
+        let mut want = Config::default();
+        want.general.welcomed = true;
+        want.games.exes = was.games.exes;
+        (want.bar.pins, want.bar.start_pins, want.bar.icons) = (was.bar.pins, was.bar.start_pins, was.bar.icons);
+        // Icons that stay pinned need their island, or nobody would see them.
+        want.bar.tray_pins = was.bar.tray_pins;
+        want.bar.order.insert(3, Island::Tray);
+        assert_eq!(c, want);
+    }
+    #[test]
+    fn a_page_puts_back_only_its_own() {
+        let was = values(&all_changed());
+        let mut by: BTreeMap<String, Page> = BTreeMap::new();
+        for p in Page::ALL {
+            let mut c = all_changed();
+            c.reset(p);
+            let now = values(&c);
+            let changed: Vec<_> = was.keys().chain(now.keys()).filter(|k| was.get(*k) != now.get(*k)).cloned().collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+            assert!(!changed.is_empty(), "{p:?}");
+            for k in changed {
+                // The island of the AI limits is the one thing that is on two pages.
+                if let (Some(other), true) = (by.insert(k.clone(), p), k != "bar.order") {
+                    panic!("{k} belongs to {other:?} and {p:?}");
+                }
+            }
+        }
+        let mut c = all_changed();
+        c.reset(Page::Ai);
+        assert_eq!(c.bar.order, [Island::Pill, Island::Apps, Island::Status, Island::Ai], "the others stay where they are");
+    }
     #[test]
     fn one_bad_value_costs_one_value() {
         let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
@@ -520,6 +869,16 @@ mod tests {
     fn limits_count_down_unless_told_otherwise() {
         let ai = |s: &str| Config::parse(s).ai;
         assert_eq!((ai("").shown(0.25), ai("[ai]\ncount = \"used\"\n").shown(0.25)), (0.75, 0.25));
+        assert!(ai("[ai]\ncodex = false\n").claude);
+        assert!(!ai("[ai]\nclaude = false\n").claude);
+        assert!(!ai("[ai]\ncodex = false\n").antigravity);
+        assert!(ai("[ai]\nantigravity = true\n").antigravity);
+    }
+    #[test]
+    fn a_share_says_what_it_is() {
+        let ai = |count| Ai { count, ..Ai::default() };
+        assert_eq!((ai(Count::Used).says(62.0), ai(Count::Left).says(62.0)), ("62% used".into(), "38% left".into()));
+        assert_eq!((ai(Count::Used).says(130.0), ai(Count::Left).says(130.0)), ("100% used".into(), "0% left".into()));
     }
     #[test]
     fn a_broken_file_is_kept() {
@@ -535,5 +894,33 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn privacy_and_rest_settings_keep_defaults_and_round_trip() {
+        let mut c = Config::parse("[feeds]\nclipboard = true\n[alerts]\nin_pill = true\n");
+        assert!(c.feeds.skip_secrets);
+        assert!(!c.alerts.quiet_when_presenting);
+        assert!(!c.look.rest_elsewhere);
+        c.feeds.skip_secrets = false;
+        c.alerts.quiet_when_presenting = true;
+        c.look.rest_elsewhere = true;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(!saved.feeds.skip_secrets);
+        assert!(saved.alerts.quiet_when_presenting);
+        assert!(saved.look.rest_elsewhere);
+    }
+    #[test]
+    fn home_timer_presets_clamp_step_and_round_trip() {
+        let mut c = Config::parse("[home]\nfocus_minutes = 52\nfocus_break = 999\nquick_timers = [0, 500]\n");
+        assert_eq!((c.home.focus_minutes, c.home.focus_break, c.home.quick_timers), (52, 60, [1, 180]));
+        c.home.focus_break = 17;
+        c.home.quick_timers = [10, 45];
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).home, c.home);
+        assert_eq!(Home::step_minutes(0, true, 0, 60), 5);
+        assert_eq!(Home::step_minutes(52, true, 1, 240), 55);
+        assert_eq!(Home::step_minutes(52, false, 1, 240), 50);
+        assert_eq!(Home::step_minutes(60, true, 1, 240), 75);
+        assert_eq!(Home::step_minutes(60, false, 1, 240), 55);
+        assert_eq!((Home::short_minutes(5), Home::short_minutes(60), Home::short_minutes(90)), ("5m".into(), "1h".into(), "1h 30".into()));
     }
 }

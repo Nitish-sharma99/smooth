@@ -65,9 +65,22 @@ pub enum Sort {
     Pictures,
     Texts,
     Files,
+    Colours,
 }
 impl Sort {
-    pub const ALL: [Sort; 4] = [Sort::All, Sort::Pictures, Sort::Texts, Sort::Files];
+    pub const ALL: [Sort; 5] = [Sort::All, Sort::Pictures, Sort::Texts, Sort::Files, Sort::Colours];
+    /// What is chosen by its looks stands side by side instead of in a list.
+    pub fn grid(self) -> bool {
+        matches!(self, Sort::Pictures | Sort::Colours)
+    }
+}
+
+/// Things that compete for the same room.
+#[derive(Clone, Copy, PartialEq)]
+enum Shelf {
+    Pictures,
+    Colours,
+    Others,
 }
 
 impl StashItem {
@@ -109,8 +122,9 @@ impl StashItem {
         match s {
             Sort::All => true,
             Sort::Pictures => self.face().is_some(),
-            Sort::Texts => matches!(self.kind, StashKind::Text(_) | StashKind::Code { .. }),
+            Sort::Texts => matches!(self.kind, StashKind::Text(_) | StashKind::Code { .. }) && self.color().is_none(),
             Sort::Files => matches!(self.kind, StashKind::Files(_)),
+            Sort::Colours => self.color().is_some(),
         }
     }
     /// What a search looks through.
@@ -131,6 +145,9 @@ impl StashItem {
         if self.link().is_some() {
             t += "\nlink";
         }
+        if self.color().is_some() {
+            t += &format!("\ncolour\ncolor\n{}", tr("Colour"));
+        }
         t.chars().map(fold).collect()
     }
     fn weight(&self) -> u64 {
@@ -140,9 +157,100 @@ impl StashItem {
             _ => 0,
         }
     }
-    fn is_image(&self) -> bool {
-        matches!(self.kind, StashKind::Image(_))
+    fn shelf(&self) -> Shelf {
+        match self.kind {
+            StashKind::Image(_) => Shelf::Pictures,
+            _ if self.color().is_some() => Shelf::Colours,
+            _ => Shelf::Others,
+        }
     }
+}
+
+/// Does copied text look like an API key, private key, JWT, or explicit secret assignment?
+/// Keeps detection strictly structural so ordinary URLs, commit hashes, UUIDs, and prose stay untouched.
+pub fn looks_secret(text: &str) -> bool {
+    let t = text.trim();
+    if t.len() < 16 || t.len() > 16_384 {
+        return false;
+    }
+    if t.contains("-----BEGIN ") && t.contains("PRIVATE KEY-----") {
+        return true;
+    }
+    if let Some(tok) = strip_bearer(t) {
+        return is_token_chars(tok) && tok.len() >= 20;
+    }
+    if is_secret_token(t) {
+        return true;
+    }
+    // Single-line `API_KEY=...`, `export SECRET=...`, `password: ...` assignments.
+    if !t.contains('\n') && !t.contains('\r') {
+        let line = t.strip_prefix("export ").unwrap_or(t).trim();
+        if let Some((k, v)) = line.split_once('=').or_else(|| line.split_once(':')) {
+            let key = k.trim().to_ascii_uppercase();
+            let val = v.trim().trim_matches(['"', '\'', '`']);
+            let key_ok = !key.is_empty()
+                && key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+                && ["SECRET", "API_KEY", "APIKEY", "ACCESS_TOKEN", "AUTH_TOKEN", "PRIVATE_KEY", "PASSWORD", "PASSWD", "CLIENT_SECRET", "REFRESH_TOKEN"].iter().any(|p| key.contains(p));
+            if key_ok && val.len() >= 8 && !val.contains(char::is_whitespace) && !is_placeholder(val) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn strip_bearer(s: &str) -> Option<&str> {
+    let rest = s.strip_prefix("Authorization:").or_else(|| s.strip_prefix("authorization:")).map(str::trim).unwrap_or(s);
+    rest.strip_prefix("Bearer ").or_else(|| rest.strip_prefix("bearer ")).map(str::trim)
+}
+
+fn is_token_chars(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+' | b'/' | b'='))
+}
+
+fn is_placeholder(v: &str) -> bool {
+    let low = v.to_ascii_lowercase();
+    matches!(low.as_str(), "changeme" | "your_api_key" | "your-api-key" | "placeholder" | "example" | "xxxxxxxx")
+        || (v.starts_with('<') && v.ends_with('>'))
+        || (v.starts_with("${") && v.ends_with('}'))
+}
+
+fn is_secret_token(s: &str) -> bool {
+    if s.contains(char::is_whitespace) || !is_token_chars(s) {
+        return false;
+    }
+    if ["sk_live_", "sk_test_", "rk_live_", "xoxb-", "xoxp-", "xoxa-", "xoxr-", "xoxs-"].iter().any(|p| s.starts_with(p)) && s.len() >= 20 {
+        return true;
+    }
+    if s.starts_with("sk-") && s.len() >= 24 {
+        return true;
+    }
+    if ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"].iter().any(|p| s.starts_with(p)) && s.len() >= 36 {
+        return true;
+    }
+    if s.starts_with("github_pat_") && s.len() >= 40 {
+        return true;
+    }
+    if (s.starts_with("AKIA") || s.starts_with("ASIA")) && s.len() == 20 && s.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) {
+        return true;
+    }
+    if s.starts_with("AIza") && s.len() == 39 {
+        return true;
+    }
+    if (s.starts_with("hf_") || s.starts_with("npm_")) && s.len() >= 30 {
+        return true;
+    }
+    if s.starts_with("pypi-") && s.len() >= 40 {
+        return true;
+    }
+    // 3-segment JWT starting with base64url-encoded JSON header (`eyJ`).
+    if s.starts_with("eyJ") && s.len() >= 40 {
+        let parts: Vec<&str> = s.split('.').collect();
+        if parts.len() == 3 && parts.iter().all(|p| p.len() >= 8 && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Is this file a picture, by its name?
@@ -185,8 +293,9 @@ pub struct Stash {
 }
 
 impl Stash {
-    /// How many are kept, not counting pinned ones: pictures, and everything else.
+    /// How many are kept, not counting pinned ones: pictures, colours, and everything else.
     pub const PICTURES: usize = 60;
+    pub const COLOURS: usize = 100;
     pub const OTHERS: usize = 150;
     /// How much all of them may take.
     const PICTURE_BYTES: u64 = 400_000_000;
@@ -205,16 +314,20 @@ impl Stash {
         if let Some(p) = picture {
             new.picture = Some(Picture { shot: p.shot || new.shot(), ..p });
         }
-        let image = new.is_image();
+        let shelf = new.shelf();
         self.items.insert(0, new);
-        self.trim(image)
+        self.trim(shelf)
     }
     /// Let go of the oldest ones of a kind while there are too many. The newest always stays.
-    fn trim(&mut self, image: bool) -> Vec<String> {
-        let (most, bytes) = if image { (Self::PICTURES, Self::PICTURE_BYTES) } else { (Self::OTHERS, Self::TEXT_BYTES) };
+    fn trim(&mut self, shelf: Shelf) -> Vec<String> {
+        let (most, bytes) = match shelf {
+            Shelf::Pictures => (Self::PICTURES, Self::PICTURE_BYTES),
+            Shelf::Colours => (Self::COLOURS, Self::TEXT_BYTES),
+            Shelf::Others => (Self::OTHERS, Self::TEXT_BYTES),
+        };
         let mut gone = vec![];
         loop {
-            let of: Vec<usize> = (0..self.items.len()).filter(|&i| !self.items[i].pinned && self.items[i].is_image() == image).collect();
+            let of: Vec<usize> = (0..self.items.len()).filter(|&i| !self.items[i].pinned && self.items[i].shelf() == shelf).collect();
             let sum: u64 = of.iter().map(|&i| self.items[i].weight()).sum();
             match of.last() {
                 Some(&last) if of.len() > 1 && (of.len() > most || sum > bytes) => gone.push(self.items.remove(last)),
@@ -314,6 +427,22 @@ mod tests {
         assert_eq!(gone, ["a.png"]);
     }
     #[test]
+    fn colours_have_room_of_their_own() {
+        let mut s = Stash::default();
+        s.push(text("#2f7cf6"), 1, None);
+        for i in 0..Stash::OTHERS + 5 {
+            s.push(text(&format!("{i}")), 2, None);
+        }
+        assert_eq!(s.find("", Sort::Colours), [1], "texts do not push colours out");
+        for i in 0..Stash::COLOURS as u32 {
+            s.push(text(&format!("#{i:06x}")), 3, None);
+        }
+        let all = s.find("", Sort::Colours);
+        assert_eq!((all.len(), all.contains(&1)), (Stash::COLOURS, false));
+        assert_eq!(s.find("", Sort::Texts).len(), Stash::OTHERS, "nor the other way round");
+        assert_eq!(s.find("colour 00000a", Sort::All).len(), 1);
+    }
+    #[test]
     fn big_pictures_make_room() {
         let big = Some(Picture { bytes: Stash::PICTURE_BYTES / 2, ..SHOT });
         let mut s = Stash::default();
@@ -381,5 +510,31 @@ mod tests {
         let s: Stash = serde_json::from_str(r#"{"items":[{"id":7,"at":5,"pinned":true,"kind":{"Image":"x.png"}}],"next":7}"#).unwrap();
         assert_eq!((s.items[0].picture, s.items[0].pinned), (None, true));
         assert!(!serde_json::to_string(&s).unwrap().contains("picture"));
+    }
+    #[test]
+    fn spots_secrets_without_touching_ordinary_text() {
+        for secret in [
+            "sk-proj-1234567890abcdefghijklmnop",
+            "ghp_1234567890abcdefghijklmnopqrstuvwxyz",
+            "AKIAIOSFODNN7EXAMPLE",
+            "AIzaSyD-1234567890abcdefghijklmnopqrstu",
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+            "Authorization: Bearer abcdefghijklmnopqrstuvwxyz123456",
+            "OPENAI_API_KEY=my_super_real_key_1234",
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----",
+        ] {
+            assert!(looks_secret(secret), "expected secret: {secret}");
+        }
+        for plain in [
+            "Hello world, this is a normal message",
+            "https://github.com/fursonek/smooth/commit/a1b2c3d4e5f6789012345678901234567890abcd",
+            "550e8400-e29b-41d4-a716-446655440000",
+            "sk-short",
+            "OPENAI_API_KEY=<your-key>",
+            "OPENAI_API_KEY=your_api_key",
+            "let token = get_token();",
+        ] {
+            assert!(!looks_secret(plain), "expected plain text: {plain}");
+        }
     }
 }
