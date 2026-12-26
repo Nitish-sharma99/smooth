@@ -65,6 +65,16 @@ pub fn in_the_middle(w: &What) -> bool {
     matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
 }
 
+fn input_needed(vanished: bool, region_empty: bool) -> bool {
+    !vanished && !region_empty
+}
+
+/// One physical pixel short of the monitor width, so `SHQueryUserNotificationState` does not take
+/// the topmost popup overlay for a full-screen application (`QUNS_BUSY`).
+fn overlay_width(w: i32) -> i32 {
+    (w - 1).max(1)
+}
+
 /// How much of the bar a screen shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -174,12 +184,14 @@ pub struct Overlay {
     unseen: bool,
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
+    vanished: bool,
+    input_visible: bool,
     hide_at: Option<Instant>,
 }
 
 impl Overlay {
     pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor) -> Result<Overlay> {
-        let (show, input) = win::pair(m.x, m.y, m.w, m.h)?;
+        let (show, input) = win::pair(m.x, m.y, overlay_width(m.w), m.h)?;
         Self::inside(gfx, st, m, show, input).inspect_err(|_| {
             win::destroy(input);
             win::destroy(show);
@@ -235,10 +247,11 @@ impl Overlay {
             alone: false,
             unseen: false,
             kept_off: false,
+            vanished: false,
+            input_visible: false,
             hide_at: None,
         };
         win::visible(show, true);
-        win::visible(input, true);
         Ok(o)
     }
     fn shadow(st: &State) -> f32 {
@@ -490,6 +503,7 @@ impl Overlay {
                 s.glass.pop_out(motion.popover())?;
                 self.leaving.push((s, None));
                 self.thumbs.clear();
+                self.thumbs_for.clear();
             }
             (None, None) => {}
         }
@@ -613,6 +627,15 @@ impl Overlay {
             }
             win::region(self.input, (bounds.0, bounds.1), &v);
             self.region = v;
+            self.sync_input();
+        }
+    }
+
+    fn sync_input(&mut self) {
+        let want = input_needed(self.vanished, self.region.is_empty());
+        if want != self.input_visible {
+            self.input_visible = want;
+            win::visible(self.input, want);
         }
     }
 
@@ -758,7 +781,7 @@ impl Overlay {
         if side == Side::Gone {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
-            if !self.kept_off {
+            if !self.kept_off && self.input_visible {
                 win::raise(self.input);
             }
         } else if was == Side::Gone {
@@ -770,7 +793,9 @@ impl Overlay {
         self.hide_at = None;
         win::visible(self.show, true);
         win::raise(self.show);
-        win::raise(self.input);
+        if self.input_visible {
+            win::raise(self.input);
+        }
     }
     /// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
     pub fn keep_off(&mut self, st: &State, on: bool) {
@@ -863,8 +888,9 @@ impl Overlay {
         }
     }
     /// For games: not even the thread at the edge stays.
-    pub fn vanish(&self, gone: bool) {
-        win::visible(self.input, !gone);
+    pub fn vanish(&mut self, gone: bool) {
+        self.vanished = gone;
+        self.sync_input();
     }
 
     /// Finish what was scheduled. Returns when to look again.
@@ -916,8 +942,10 @@ impl Overlay {
     pub fn raise(&self) {
         if self.side != Side::Gone {
             win::raise(self.show);
-            win::raise(self.input);
-        } else if !self.kept_off {
+            if self.input_visible {
+                win::raise(self.input);
+            }
+        } else if !self.kept_off && self.input_visible {
             win::raise(self.input);
         }
     }
@@ -1001,5 +1029,14 @@ mod tests {
         assert_eq!(Side::of(Scene { news: true, middle: true, ..away }), Side::Pill);
         assert_eq!(Side::of(Scene { middle: true, ..away }), Side::Panel);
         assert!(Side::Pill.shows(Island::Pill) && !Side::Pill.shows(Island::Apps));
+    }
+    #[test]
+    fn input_window_is_shown_only_when_needed() {
+        assert!(input_needed(false, false));
+        assert!(!input_needed(false, true));
+        assert!(!input_needed(true, false));
+        assert!(!input_needed(true, true));
+        assert_eq!(overlay_width(2880), 2879);
+        assert_eq!(overlay_width(1), 1);
     }
 }

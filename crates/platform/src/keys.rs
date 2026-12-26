@@ -156,16 +156,15 @@ impl Machine {
             VK_LWIN | VK_RWIN => {
                 if down {
                     if !was && !self.win {
-                        (self.win, self.win_async, self.used, self.kept, self.win_at) = (true, false, false, false, now);
+                        let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize] || self.down[VK_CONTROL.0 as usize];
+                        (self.win, self.win_async, self.used, self.kept, self.win_at) = (true, false, self.alt || self.shift || ctrl, false, now);
                     }
                 } else if !self.down[VK_LWIN.0 as usize] && !self.down[VK_RWIN.0 as usize] {
                     self.win_async = false;
                     let active = std::mem::replace(&mut self.win, false);
-                    if active && !self.used && (on.win || self.kept) {
+                    if active && !self.used && on.win && !self.kept {
                         out.mask = true;
-                        if !self.kept {
-                            out.key = Some(Key::Win);
-                        }
+                        out.key = Some(Key::Win);
                     }
                 }
                 return out;
@@ -185,6 +184,7 @@ impl Machine {
             }
             VK_LSHIFT | VK_RSHIFT | VK_SHIFT => {
                 self.shift = down;
+                self.used |= self.win && down;
                 return out;
             }
             VK_LCONTROL | VK_RCONTROL | VK_CONTROL => {
@@ -226,7 +226,7 @@ impl Machine {
                 };
                 if let Some(k) = k {
                     self.kept = true;
-                    return Verdict { swallow: true, mask: false, key: (down && !was).then_some(k) };
+                    return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(k) };
                 }
             }
             if down {
@@ -373,9 +373,9 @@ mod tests {
     #[test]
     fn numbered_apps() {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (0x33, true), (0x33, true), (0x33, false), (LWIN, false)]);
-        assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::App(2, false)) });
+        assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::App(2, false)) });
         assert_eq!(v[2], Verdict { swallow: true, ..Default::default() }, "holding the key does not repeat");
-        assert_eq!(v[4], Verdict { swallow: false, mask: true, key: None }, "start must not open afterwards");
+        assert_eq!(v[4], Verdict { swallow: false, mask: false, key: None }, "start must not open afterwards");
     }
     #[test]
     fn what_was_copied() {
@@ -384,9 +384,9 @@ mod tests {
         // With and without the Windows key itself; neither opens the Start menu of Windows afterwards.
         for on in [ALL, On { win: false, ..ALL }] {
             let v = run(&mut Machine::default(), &on, &press);
-            assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::Clips) });
+            assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::Clips) });
             assert_eq!((v[2].key, v[2].swallow, v[3].swallow), (None, true, true));
-            assert_eq!(v[4], Verdict { swallow: false, mask: true, key: None });
+            assert_eq!(v[4], Verdict { swallow: false, mask: false, key: None });
         }
         // Otherwise the list of Windows opens, and Win+Shift+V is somebody else's.
         for (on, keys) in [(On { clips: false, ..ALL }, &press[..]), (ALL, &[(LWIN, true), (VK_LSHIFT.0, true), (V, true), (V, false)])] {
@@ -459,14 +459,14 @@ mod tests {
         assert_eq!(m.step(V, false, &off, 300, false), Verdict::default());
         assert_eq!(m.step(LWIN, false, &off, 360, false), Verdict::default());
 
-        // Kept (clips: true): Win+V is swallowed and emits Key::Clips; releasing Win only masks.
+        // Kept (clips: true): Win+V is swallowed and masked at key-down; releasing Win does nothing.
         let mut m = Machine::default();
         assert_eq!(m.step(LWIN, true, &ALL, 0, false), Verdict::default());
         m.agree(V, no_win, 200);
-        assert_eq!(m.step(V, true, &ALL, 200, false), Verdict { swallow: true, mask: false, key: Some(Key::Clips) });
+        assert_eq!(m.step(V, true, &ALL, 200, false), Verdict { swallow: true, mask: true, key: Some(Key::Clips) });
         assert_eq!(m.step(LWIN, true, &ALL, 200, true), Verdict::default());
         assert_eq!(m.step(V, false, &ALL, 300, false), Verdict { swallow: true, mask: false, key: None });
-        assert_eq!(m.step(LWIN, false, &ALL, 360, false), Verdict { swallow: false, mask: true, key: None });
+        assert_eq!(m.step(LWIN, false, &ALL, 360, false), Verdict { swallow: false, mask: false, key: None });
     }
     #[test]
     fn a_win_key_sent_by_a_program() {
@@ -475,9 +475,9 @@ mod tests {
         assert_eq!(sent(LWIN, true), Verdict::default());
         assert_eq!(sent(LWIN, false), Verdict { swallow: false, mask: true, key: Some(Key::Win) });
         sent(LWIN, true);
-        assert_eq!(sent(0x56, true), Verdict { swallow: true, mask: false, key: Some(Key::Clips) });
+        assert_eq!(sent(0x56, true), Verdict { swallow: true, mask: true, key: Some(Key::Clips) });
         sent(0x56, false);
-        assert_eq!(sent(LWIN, false), Verdict { swallow: false, mask: true, key: None });
+        assert_eq!(sent(LWIN, false), Verdict { swallow: false, mask: false, key: None });
         // The next one is by hand again, and only the finger ends it.
         assert_eq!(m.step(LWIN, true, &ALL, 0, false), Verdict::default());
         assert_eq!(m.step(LWIN, false, &ALL, 0, true), Verdict::default());
@@ -487,6 +487,35 @@ mod tests {
     fn stray_win_release_does_not_open_start() {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, false)]);
         assert_eq!(v[0], Verdict::default());
+    }
+    #[test]
+    fn win_release_after_modifiers_or_without_press() {
+        const CTRL: u16 = VK_LCONTROL.0;
+        const SHIFT: u16 = VK_LSHIFT.0;
+        // Modifiers held before Win, or Shift pressed with Win, must not open Start on Win release.
+        for keys in [
+            &[(CTRL, true), (LWIN, true), (LWIN, false), (CTRL, false)][..],
+            &[(ALT, true), (LWIN, true), (LWIN, false), (ALT, false)][..],
+            &[(SHIFT, true), (LWIN, true), (LWIN, false), (SHIFT, false)][..],
+            &[(LWIN, true), (SHIFT, true), (SHIFT, false), (LWIN, false)][..],
+        ] {
+            assert!(run(&mut Machine::default(), &ALL, keys).iter().all(|v| v.key.is_none()));
+        }
+        // Win+Shift+1 still launches a new window and masks Windows Start on key-down, in either modifier order.
+        for keys in [
+            &[(LWIN, true), (SHIFT, true), (0x31, true), (0x31, false), (SHIFT, false), (LWIN, false)][..],
+            &[(SHIFT, true), (LWIN, true), (0x31, true), (0x31, false), (LWIN, false), (SHIFT, false)][..],
+        ] {
+            let v = run(&mut Machine::default(), &ALL, keys);
+            assert_eq!(v[2], Verdict { swallow: true, mask: true, key: Some(Key::App(0, true)) });
+            let release = v.iter().zip(keys).find(|(_, k)| *k == &(LWIN, false)).unwrap().0;
+            assert_eq!(*release, Verdict { swallow: false, mask: false, key: None });
+        }
+        // A stray Win release (e.g. Win pressed in an elevated window) must not open Start.
+        let mut m = Machine::default();
+        assert_eq!(m.step(LWIN, false, &ALL, 0, false), Verdict::default());
+        run(&mut m, &ALL, &[(LWIN, true), (LWIN, false)]);
+        assert_eq!(m.step(LWIN, false, &ALL, 0, false), Verdict::default());
     }
     #[test]
     fn agree_clearing_win_suppresses_start_on_release() {
@@ -504,9 +533,9 @@ mod tests {
         let v = run(&mut m, &ALL, &[(LWIN, true), (VK_RWIN.0, true), (0x33, true), (VK_RWIN.0, false), (LWIN, false)]);
         assert_eq!(v[0], Verdict::default());
         assert_eq!(v[1], Verdict::default());
-        assert_eq!(v[2], Verdict { swallow: true, mask: false, key: Some(Key::App(2, false)) });
+        assert_eq!(v[2], Verdict { swallow: true, mask: true, key: Some(Key::App(2, false)) });
         assert_eq!(v[3], Verdict::default());
-        assert_eq!(v[4], Verdict { swallow: false, mask: true, key: None });
+        assert_eq!(v[4], Verdict { swallow: false, mask: false, key: None });
     }
     #[test]
     fn everything_off_changes_nothing() {

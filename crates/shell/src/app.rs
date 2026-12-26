@@ -229,6 +229,10 @@ pub fn file(name: &str) -> PathBuf {
     util::data_dir().join(name)
 }
 
+fn power_source_changed(before: Option<power::Battery>, after: Option<power::Battery>) -> bool {
+    before.map(|b| (b.plugged, b.saver)) != after.map(|b| (b.plugged, b.saver))
+}
+
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
@@ -589,7 +593,7 @@ impl App {
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
-            Tick::Cover => taskbar::cover(),
+            Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -713,9 +717,9 @@ impl App {
                 if !on && self.tray_click.is_some() {
                     return;
                 }
-                // Clicking anywhere else closes what is open. If it is on another screen, the keyboard has only gone there.
+                // Clicking anywhere else closes what is open, except centered windows like Settings. If it is on another screen, the keyboard has only gone there.
                 let here = |p: &Option<Panel>| p.as_ref().is_some_and(|p| self.screen(p.monitor).is_none_or(|s| s.input == h));
-                if !on && !self.soft && here(&self.shown.panel) && !matches!(self.panel(), Some(What::Switcher | What::Welcome(_))) {
+                if !on && !self.soft && here(&self.shown.panel) && self.panel().is_some_and(|w| !in_the_middle(w)) {
                     self.close(false);
                 } else if !on && here(&self.shown.menu) {
                     self.close_menu();
@@ -749,13 +753,19 @@ impl App {
                     self.later(t, 8000);
                 }
                 let _ = self.to.net.send(net::Cmd::Refresh);
+                self.power();
+                self.refresh_power();
             }
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
                 self.dirty |= topic::CLOCK;
             }
-            Ev::Power => self.power(),
+            Ev::Power => {
+                if self.power() {
+                    self.refresh_power();
+                }
+            }
             Ev::Explorer => {
                 // A new taskbar knows nothing about the old one, nor about our strips.
                 if !self.run.trial {
@@ -910,6 +920,13 @@ impl App {
                 for s in self.screens.iter().filter(|s| flat || s.has_wave()) {
                     s.levels(&v, Duration::from_millis(60));
                 }
+                // Nobody says when the pointer goes to another screen, and we are awake now anyway.
+                if self.st.cfg.look.rest_elsewhere {
+                    let (x, y) = self.pointer();
+                    if self.st.presence.strayed(util::monitor_at(x, y)) {
+                        self.presence();
+                    }
+                }
             }
             Msg::Sound(s) => {
                 // While a slider is being dragged it knows better.
@@ -953,6 +970,8 @@ impl App {
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
+                self.after(Tick::Look, 60);
+                self.presence();
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
@@ -1138,6 +1157,15 @@ impl App {
 
     // The desktop around.
 
+    /// On which screen somebody is now.
+    fn presence(&mut self) {
+        let front = wins::foreground();
+        let (x, y) = self.pointer();
+        if self.st.presence.look(wins::screen_of(front).map(|m| (front, m)), util::monitor_at(x, y)) && self.st.cfg.look.rest_elsewhere {
+            self.dirty |= topic::MEDIA;
+        }
+    }
+
     /// Everything about how it looks: language, colours, motion.
     pub fn look(&mut self) {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
@@ -1198,6 +1226,8 @@ impl App {
         }
     }
     fn build(&mut self) -> Result<()> {
+        // Screens may have gone or been given new numbers.
+        self.st.presence = Default::default();
         self.screens.clear();
         for m in self.monitors() {
             self.screens.push(Overlay::new(&self.gfx, &self.st, &m)?);
@@ -1405,6 +1435,7 @@ impl App {
     /// Step aside on screens where something covers everything; let go of the keys during games.
     pub fn look_around(&mut self) {
         let front = wins::foreground();
+        self.presence();
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
         for s in &self.screens {
@@ -1433,7 +1464,7 @@ impl App {
             } else {
                 self.take_over();
             }
-            for s in &self.screens {
+            for s in &mut self.screens {
                 s.vanish(game);
             }
             self.dirty |= topic::CLOCK;
@@ -1523,12 +1554,18 @@ impl App {
         self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
     }
 
-    fn power(&mut self) {
+    fn power(&mut self) -> bool {
+        let before = self.st.battery;
         let b = power::battery();
-        if b != self.st.battery {
+        if b != before {
             self.st.battery = b;
             self.dirty |= topic::POWER;
         }
+        power_source_changed(before, b)
+    }
+    fn refresh_power(&mut self) {
+        let _ = self.to.power.send(power::Pick::Refresh);
+        let _ = self.to.light.send(power::Cmd::Refresh);
     }
     /// Give the time since the last look to the app that was in front, unless nobody was there.
     fn screen_time(&mut self) {
@@ -1606,7 +1643,8 @@ impl App {
             self.prepare(&what);
         }
         self.dirty |= topic::VIEW;
-        if what != What::Switcher && !self.run.hands_off {
+        // The switcher too: a game that stays in front would keep the mouse.
+        if !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 let front = wins::foreground();
                 if front != h {
@@ -1762,6 +1800,10 @@ impl App {
     pub fn quiet(&self) -> bool {
         self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
     }
+    /// Suppress pill pop-ups (including login codes and screenshots) while Windows reports a presentation or full-screen view.
+    pub fn presenting_quiet(&self) -> bool {
+        self.st.cfg.alerts.quiet_when_presenting && wins::presenting()
+    }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
@@ -1774,6 +1816,9 @@ impl App {
         }
         // The agents of T3 Code are told about by `agents`, which knows the thread.
         if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
+            return;
+        }
+        if self.presenting_quiet() {
             return;
         }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
@@ -2204,5 +2249,34 @@ mod tests {
         assert_eq!(active_levels(false, false, live), None);
         assert_eq!(active_levels(true, false, live), None);
         assert_eq!(active_levels(false, true, live), None);
+    }
+
+    fn bat(percent: u8, charging: bool, plugged: bool, saver: bool, minutes: Option<u32>) -> power::Battery {
+        power::Battery { percent, charging, plugged, saver, minutes }
+    }
+
+    #[test]
+    fn power_source_changed_tracks_ac_saver_and_presence() {
+        let dc = Some(bat(80, false, false, false, Some(240)));
+        let ac = Some(bat(80, false, true, false, Some(240)));
+        assert!(power_source_changed(dc, ac));
+        assert!(power_source_changed(ac, dc));
+
+        let dc_saver = Some(bat(80, false, false, true, Some(240)));
+        assert!(power_source_changed(dc, dc_saver));
+        assert!(power_source_changed(dc_saver, dc));
+
+        assert!(power_source_changed(None, dc));
+        assert!(power_source_changed(dc, None));
+    }
+
+    #[test]
+    fn power_source_changed_ignores_level_charging_or_none() {
+        let base = Some(bat(80, false, false, false, Some(240)));
+        assert!(!power_source_changed(base, Some(bat(79, false, false, false, Some(240)))));
+        assert!(!power_source_changed(base, Some(bat(80, false, false, false, Some(230)))));
+        assert!(!power_source_changed(base, Some(bat(80, true, false, false, Some(240)))));
+        assert!(!power_source_changed(base, Some(bat(81, true, false, false, None))));
+        assert!(!power_source_changed(None, None));
     }
 }

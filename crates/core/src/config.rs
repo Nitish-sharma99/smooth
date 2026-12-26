@@ -165,6 +165,8 @@ pub struct Look {
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
+    /// Titles and the bars of the music rest on the screens where nobody works.
+    pub rest_elsewhere: bool,
     pub album_colour: bool,
 }
 
@@ -254,6 +256,8 @@ pub struct Alerts {
     pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
+    /// Hide notifications, login codes and screenshots from the pill during presentations and full screen.
+    pub quiet_when_presenting: bool,
     pub muted: Vec<String>,
 }
 
@@ -270,6 +274,8 @@ pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
+    /// Leave API keys, tokens and private keys out of the clipboard history.
+    pub skip_secrets: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -318,6 +324,7 @@ impl Default for Look {
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             marquee: true,
+            rest_elsewhere: false,
             album_colour: true,
         }
     }
@@ -363,7 +370,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, quiet_when_presenting: false, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -373,7 +380,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], clipboard: true, skip_secrets: true }
     }
 }
 
@@ -535,5 +542,19 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn privacy_and_rest_settings_keep_defaults_and_round_trip() {
+        let mut c = Config::parse("[feeds]\nclipboard = true\n[alerts]\nin_pill = true\n");
+        assert!(c.feeds.skip_secrets);
+        assert!(!c.alerts.quiet_when_presenting);
+        assert!(!c.look.rest_elsewhere);
+        c.feeds.skip_secrets = false;
+        c.alerts.quiet_when_presenting = true;
+        c.look.rest_elsewhere = true;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(!saved.feeds.skip_secrets);
+        assert!(saved.alerts.quiet_when_presenting);
+        assert!(saved.look.rest_elsewhere);
     }
 }

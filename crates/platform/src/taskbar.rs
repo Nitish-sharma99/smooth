@@ -95,7 +95,7 @@ pub fn hide() {
         RETURNED.store(false, SeqCst);
         // Out of sight first: that needs no answer.
         cover();
-        if state.is_some() {
+        if hidden() {
             set_state(ABS_AUTOHIDE);
             cover();
         }
