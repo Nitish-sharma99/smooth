@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.5.1
+
+### New
+
+- Sliders show their value at the right end: volume and brightness percentages in quick settings, glass tint percentage, and app icon size in pixels.
+- Numbers on the sliders (including per-app volume percentages in the volume mixer) can be toggled under Settings → Appearance → Numbers on the sliders (`[look] numbers = true`).
+
 ## 0.5.0
 
 ### New

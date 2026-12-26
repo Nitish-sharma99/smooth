@@ -160,6 +160,8 @@ pub struct Look {
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
+    /// Each slider shows its value.
+    pub numbers: bool,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
@@ -312,6 +314,7 @@ impl Default for Look {
             tint: 0.62,
             accent: String::new(),
             font: String::new(),
+            numbers: true,
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             marquee: true,
@@ -475,6 +478,16 @@ mod tests {
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn slider_numbers_default_on_and_round_trip() {
+        let mut c = Config::parse("[look]\ntint = 0.5");
+        assert!(c.look.numbers);
+        c.look.numbers = false;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(!saved.look.numbers);
+        assert_eq!(saved.look.tint, 0.5);
     }
 
     #[test]
