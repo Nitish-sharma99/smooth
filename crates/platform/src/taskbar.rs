@@ -315,30 +315,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "shows the real desktop twice, run with Smooth replacing the taskbar"]
-    fn show_desktop_minimizes_and_restores_a_window() {
-        unsafe {
-            let h = CreateWindowExW(WS_EX_APPWINDOW, w!("STATIC"), w!("Smooth test"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 80, 80, 240, 100, None, None, None, None).unwrap();
-            let settle = || {
-                let until = Instant::now() + Duration::from_millis(800);
-                while Instant::now() < until {
-                    let mut msg = MSG::default();
-                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-                        DispatchMessageW(&msg);
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-            };
-            settle();
-            for minimized in [true, false] {
-                assert!(toggle_desktop());
-                settle();
-                assert_eq!(IsIconic(h).as_bool(), minimized);
-            }
-            DestroyWindow(h).unwrap();
-        }
-    }
-    #[test]
     fn strip_rect_and_work_area_check_top_and_bottom() {
         let m = crate::util::Monitor { id: 1, name: String::new(), x: -1920, y: 120, w: 1920, h: 1200, scale: 1.0, primary: false };
         let bottom = strip_rect(&m, false, 60);

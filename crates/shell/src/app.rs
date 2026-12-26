@@ -1739,8 +1739,8 @@ impl App {
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
         if self.game && matches!(what, What::Start | What::Switcher) {
-            if let Some(screen) = self.screen(monitor) {
-                screen.vanish(false);
+            if let Some(screen) = self.screens.iter_mut().find(|s| s.m.id == monitor) {
+                screen.reveal_input();
             }
         }
         let fresh = self.panel() != Some(&what);
@@ -1875,7 +1875,7 @@ impl App {
         }
         self.before = 0;
         if self.game {
-            if let Some(screen) = self.screen(p.monitor) {
+            if let Some(screen) = self.screens.iter_mut().find(|s| s.m.id == p.monitor) {
                 screen.vanish(true);
             }
         }

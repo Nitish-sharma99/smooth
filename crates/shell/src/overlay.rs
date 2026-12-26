@@ -900,6 +900,14 @@ impl Overlay {
         self.vanished = gone;
         self.sync_input();
     }
+    /// Make the input window visible right away before focusing it over a game, before the next paint updates `region`.
+    pub fn reveal_input(&mut self) {
+        self.vanished = false;
+        if !self.input_visible {
+            self.input_visible = true;
+            win::visible(self.input, true);
+        }
+    }
 
     /// Finish what was scheduled. Returns when to look again.
     pub fn tick(&mut self, now: Instant) -> Option<Instant> {
