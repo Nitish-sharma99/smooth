@@ -198,6 +198,9 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
 pub struct StatsAsk {
     pub disks: bool,
     pub disk_activity: bool,
+    pub gpu: bool,
+    pub gpu_details: bool,
+    pub cpu_clock: bool,
     pub top: Option<bool>,
 }
 
@@ -211,7 +214,7 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
             while let Ok(next) = rx.try_recv() {
                 ask = next;
             }
-            let now = s.sample(ask.disks, ask.disk_activity);
+            let now = s.sample(os::stats::SampleOpts { disks: ask.disks, disk_activity: ask.disk_activity, gpu: ask.gpu, gpu_details: ask.gpu_details, cpu_clock: ask.cpu_clock });
             let list = match ask.top {
                 Some(m) => Some(s.top(6, m)),
                 None => {

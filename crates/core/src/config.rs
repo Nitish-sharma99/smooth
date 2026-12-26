@@ -50,6 +50,10 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// What the processor island tells.
+    CpuShows { Usage, Both }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -99,6 +103,7 @@ pub enum Island {
     Apps,
     Memory,
     Cpu,
+    Gpu,
     Disk,
     Network,
     Ai,
@@ -109,8 +114,21 @@ pub enum Island {
 }
 
 impl Island {
-    pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray];
+    pub const ALL: &'static [Island] = &[
+        Island::Status,
+        Island::Pill,
+        Island::Apps,
+        Island::Memory,
+        Island::Cpu,
+        Island::Gpu,
+        Island::Disk,
+        Island::Network,
+        Island::Ai,
+        Island::Github,
+        Island::ScreenTime,
+        Island::Wallpaper,
+        Island::Tray,
+    ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -210,7 +228,12 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    pub cpu: CpuShows,
     pub disk: DiskShows,
+    /// None follows the first available drive, as before.
+    pub disk_letter: Option<char>,
+    /// Show battery ring for connected Bluetooth audio devices on the status island.
+    pub bluetooth_battery: bool,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -221,6 +244,11 @@ pub struct Bar {
 }
 
 impl Bar {
+    /// A missing drive may come back. Use the first one in the meantime, without changing the choice.
+    pub fn shown_disk<'a, T>(&self, disks: &'a [T], letter: impl Fn(&T) -> char) -> Option<&'a T> {
+        self.disk_letter.and_then(|wanted| disks.iter().find(|d| letter(d) == wanted)).or_else(|| disks.first())
+    }
+
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -375,7 +403,10 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
+            cpu: CpuShows::Usage,
             disk: DiskShows::Free,
+            disk_letter: None,
+            bluetooth_battery: true,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -524,6 +555,7 @@ impl Config {
     pub fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
+        self.bar.disk_letter = self.bar.disk_letter.filter(char::is_ascii_alphabetic).map(|l| l.to_ascii_uppercase());
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
@@ -573,9 +605,35 @@ mod tests {
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         assert!(Config::default().look.shadows);
         assert!(!Config::parse("[look]\nshadows = false").look.shadows);
+        assert!(Config::default().bar.bluetooth_battery);
+        assert!(!Config::parse("[bar]\nbluetooth_battery = false").bar.bluetooth_battery);
+        assert_eq!(Config::default().bar.cpu, CpuShows::Usage);
+        assert_eq!(Config::parse("[bar]\ncpu = \"both\"").bar.cpu, CpuShows::Both);
         c.bar.floating_panels = true;
         c.look.shadows = false;
+        c.bar.bluetooth_battery = false;
+        c.bar.cpu = CpuShows::Both;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn disk_choice_follows_the_letter_and_survives_a_missing_drive() {
+        let mut c = Config::parse("[bar]\ndisk = 'activity'");
+        let shown = |bar: &Bar, drives: &[char]| bar.shown_disk(drives, |d| *d).copied();
+        assert_eq!(shown(&c.bar, &['A', 'C']), Some('A'));
+        c.bar.disk_letter = Some('D');
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(saved.bar.disk, DiskShows::Activity);
+        assert_eq!(shown(&saved.bar, &['A', 'C', 'D']), Some('D'));
+        assert_eq!(shown(&saved.bar, &['C']), Some('C'));
+        assert_eq!(shown(&saved.bar, &[]), None);
+        assert_eq!(shown(&saved.bar, &['C', 'D']), Some('D'));
+    }
+
+    #[test]
+    fn disk_letters_are_uppercase_or_unset() {
+        assert_eq!(Config::parse("[bar]\ndisk_letter = 'd'").bar.disk_letter, Some('D'));
+        assert_eq!(Config::parse("[bar]\ndisk_letter = '?'").bar.disk_letter, None);
     }
 
     #[test]
@@ -648,7 +706,10 @@ icon_size = 20.0
 magnify = false
 middle_click_closes = true
 labels = false
+cpu = "both"
 disk = "activity"
+disk_letter = "D"
+bluetooth_battery = false
 pins = ["a"]
 hidden_apps = ["b"]
 start_pins = ["c"]

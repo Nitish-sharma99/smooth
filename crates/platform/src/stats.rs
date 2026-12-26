@@ -1,5 +1,7 @@
 //! Processor, memory, disks, network traffic. Read only while something shows them.
-use std::collections::HashMap;
+pub use smooth_core::stats::Process;
+use smooth_core::stats::{top, Sample};
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -7,6 +9,8 @@ use windows::Win32::NetworkManagement::IpHelper::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Ioctl::*;
+use windows::Win32::System::Performance::*;
+use windows::Win32::System::Power::{CallNtPowerInformation, ProcessorInformation};
 use windows::Win32::System::ProcessStatus::*;
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::*;
@@ -23,8 +27,12 @@ pub struct Disk {
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Stats {
+    pub gpu_details: crate::gpu::Details,
+    pub gpu: Vec<(String, f32)>,
     /// 0–1.
     pub cpu: f32,
+    /// Effective CPU clock in MHz (0 when not queried or unavailable).
+    pub cpu_mhz: u32,
     pub mem_used: u64,
     pub mem_total: u64,
     pub disks: Vec<Disk>,
@@ -32,16 +40,24 @@ pub struct Stats {
     pub down: f64,
     pub up: f64,
 }
-#[derive(Clone, Debug, PartialEq)]
-pub struct Process {
-    pub exe: String,
-    pub cpu: f32,
-    pub memory: u64,
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SampleOpts {
+    pub disks: bool,
+    pub disk_activity: bool,
+    pub gpu: bool,
+    pub gpu_details: bool,
+    pub cpu_clock: bool,
 }
 
 #[derive(Default)]
 pub struct Sampler {
+    gpu: Option<crate::gpu::Gpu>,
     cpu: (u64, u64),
+    utility: Option<CpuUtility>,
+    utility_tried: bool,
+    clock: Option<CpuClock>,
+    clock_tried: bool,
     net: Option<(u64, u64, Instant)>,
     /// Idle time and clock of each drive, by its number.
     drives: HashMap<u32, (i64, i64)>,
@@ -49,6 +65,137 @@ pub struct Sampler {
     per_process: HashMap<u32, (u64, u64)>,
     process_total: u64,
     top_at: Option<Instant>,
+    windows: crate::wins::Lister,
+}
+
+struct CpuUtility {
+    query: PDH_HQUERY,
+    counter: PDH_HCOUNTER,
+}
+
+impl Drop for CpuUtility {
+    fn drop(&mut self) {
+        if !self.query.0.is_null() {
+            unsafe {
+                let _ = PdhCloseQuery(self.query);
+            }
+        }
+    }
+}
+
+impl CpuUtility {
+    /// Open Windows' `% Processor Utility` counter, the same reading Task Manager shows.
+    fn open() -> Option<Self> {
+        unsafe {
+            let mut query = PDH_HQUERY::default();
+            if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
+                return None;
+            }
+            let mut counter = PDH_HCOUNTER::default();
+            if PdhAddEnglishCounterW(query, w!(r"\Processor Information(_Total)\% Processor Utility"), 0, &mut counter) != 0 || PdhCollectQueryData(query) != 0 {
+                let _ = PdhCloseQuery(query);
+                return None;
+            }
+            Some(Self { query, counter })
+        }
+    }
+
+    fn read(&self) -> Option<f32> {
+        const PDH_CSTATUS_VALID_DATA: u32 = 0;
+        const PDH_CSTATUS_NEW_DATA: u32 = 1;
+        unsafe {
+            if PdhCollectQueryData(self.query) != 0 {
+                return None;
+            }
+            let mut v = PDH_FMT_COUNTERVALUE::default();
+            if PdhGetFormattedCounterValue(self.counter, PDH_FMT_DOUBLE, None, &mut v) != 0 {
+                return None;
+            }
+            matches!(v.CStatus, PDH_CSTATUS_VALID_DATA | PDH_CSTATUS_NEW_DATA).then_some(v.Anonymous.doubleValue).and_then(utility_load)
+        }
+    }
+}
+
+/// Turn a PDH percentage (0–100+) into a 0–1 load value capped like Task Manager.
+fn utility_load(percent: f64) -> Option<f32> {
+    percent.is_finite().then(|| (percent / 100.0).clamp(0.0, 1.0) as f32)
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct ProcessorPowerInfo {
+    number: u32,
+    max_mhz: u32,
+    current_mhz: u32,
+    mhz_limit: u32,
+    max_idle_state: u32,
+    current_idle_state: u32,
+}
+
+fn cpu_power() -> (u32, u32) {
+    let mut sys = SYSTEM_INFO::default();
+    unsafe { GetSystemInfo(&mut sys) };
+    let n = sys.dwNumberOfProcessors.max(1) as usize;
+    let mut info = vec![ProcessorPowerInfo::default(); n];
+    let status = unsafe { CallNtPowerInformation(ProcessorInformation, None, 0, Some(info.as_mut_ptr() as _), (n * size_of::<ProcessorPowerInfo>()) as u32) };
+    if status.is_err() {
+        return (0, 0);
+    }
+    let first = info[0];
+    (first.max_mhz, first.current_mhz)
+}
+
+struct CpuClock {
+    query: PDH_HQUERY,
+    counter: PDH_HCOUNTER,
+    base_mhz: u32,
+}
+
+impl Drop for CpuClock {
+    fn drop(&mut self) {
+        if !self.query.0.is_null() {
+            unsafe {
+                let _ = PdhCloseQuery(self.query);
+            }
+        }
+    }
+}
+
+impl CpuClock {
+    fn open() -> Option<Self> {
+        unsafe {
+            let mut query = PDH_HQUERY::default();
+            if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
+                return None;
+            }
+            let mut counter = PDH_HCOUNTER::default();
+            if PdhAddEnglishCounterW(query, w!(r"\Processor Information(_Total)\% Processor Performance"), 0, &mut counter) != 0 {
+                let _ = PdhCloseQuery(query);
+                return None;
+            }
+            // Prime rate counter so the next sample has a baseline.
+            let _ = PdhCollectQueryData(query);
+            let (base_mhz, _) = cpu_power();
+            Some(Self { query, counter, base_mhz })
+        }
+    }
+
+    fn read(&self) -> u32 {
+        const PDH_CSTATUS_VALID_DATA: u32 = 0;
+        const PDH_CSTATUS_NEW_DATA: u32 = 1;
+        unsafe {
+            if self.base_mhz > 0 && PdhCollectQueryData(self.query) == 0 {
+                let mut v = PDH_FMT_COUNTERVALUE::default();
+                if PdhGetFormattedCounterValue(self.counter, PDH_FMT_DOUBLE, None, &mut v) == 0
+                    && matches!(v.CStatus, PDH_CSTATUS_VALID_DATA | PDH_CSTATUS_NEW_DATA)
+                    && v.Anonymous.doubleValue.is_finite()
+                {
+                    return (self.base_mhz as f64 * (v.Anonymous.doubleValue / 100.0)).round().clamp(0.0, u32::MAX as f64) as u32;
+                }
+            }
+        }
+        cpu_power().1
+    }
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -64,11 +211,33 @@ fn cpu_times() -> (u64, u64) {
 }
 
 impl Sampler {
-    pub fn sample(&mut self, disks: bool, disk_activity: bool) -> Stats {
+    pub fn sample(&mut self, opts: SampleOpts) -> Stats {
+        let (gpu, gpu_details) = if opts.gpu {
+            self.gpu.get_or_insert_default().sample(opts.gpu_details)
+        } else {
+            self.gpu = None;
+            Default::default()
+        };
         let (idle, total) = cpu_times();
         let (di, dt) = (idle.saturating_sub(self.cpu.0), total.saturating_sub(self.cpu.1));
         let first = self.cpu.1 == 0;
         self.cpu = (idle, total);
+        if !self.utility_tried {
+            self.utility_tried = true;
+            self.utility = CpuUtility::open();
+        }
+        let cpu = if first { 0.0 } else { self.utility.as_ref().and_then(CpuUtility::read).unwrap_or(if dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }) };
+        let cpu_mhz = if opts.cpu_clock {
+            if !self.clock_tried {
+                self.clock_tried = true;
+                self.clock = CpuClock::open();
+            }
+            self.clock.as_ref().map_or_else(|| cpu_power().1, CpuClock::read)
+        } else {
+            self.clock = None;
+            self.clock_tried = false;
+            0
+        };
         let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
         unsafe {
             let _ = GlobalMemoryStatusEx(&mut m);
@@ -81,13 +250,13 @@ impl Sampler {
             (down, up) = (rx.saturating_sub(r0) as f64 / s, tx.saturating_sub(t0) as f64 / s);
         }
         self.net = Some((rx, tx, now));
-        let mut list = if disks { self::disks() } else { vec![] };
-        if disk_activity && !list.is_empty() {
+        let mut list = if opts.disks { self::disks() } else { vec![] };
+        if opts.disk_activity && !list.is_empty() {
             self.activity(&mut list);
         } else {
             self.drives.clear();
         }
-        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up }
+        Stats { gpu, gpu_details, cpu, cpu_mhz, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up }
     }
 
     /// Partitions of one drive share its activity, as in Task Manager.
@@ -109,15 +278,16 @@ impl Sampler {
         self.top_at = None;
     }
 
-    /// The hungriest programs, processes of one program added together.
+    /// The hungriest apps, including the work done by their helper processes.
     pub fn top(&mut self, n: usize, by_memory: bool) -> Vec<Process> {
         let now = Instant::now();
         // When the widget was closed (e.g. with no stats island on the bar), old deltas are stale.
         if self.top_at.is_some_and(|t| now.saturating_duration_since(t) > Duration::from_secs(5)) {
             self.clear_top();
         }
-        let mut by_exe: HashMap<String, (f32, u64)> = HashMap::new();
+        let mut samples = vec![];
         let mut seen = HashMap::with_capacity(self.per_process.len());
+        let windows: HashSet<_> = self.windows.list().into_iter().map(|w| w.pid).collect();
         let (_, total) = cpu_times();
         let dt = total.saturating_sub(self.process_total).max(1);
         let mut buf = [0u16; 1024];
@@ -139,9 +309,7 @@ impl Sampler {
                     let cpu = process_cpu(self.per_process.get(&pid).copied(), created, used, dt);
                     seen.insert(pid, (created, used));
                     if !exe.is_empty() {
-                        let entry = by_exe.entry(exe).or_insert((0.0, 0));
-                        entry.0 += cpu;
-                        entry.1 += c.PrivateUsage as u64;
+                        samples.push(Sample { pid, parent: e.th32ParentProcessID, started: created, window: windows.contains(&pid), process: Process { exe, cpu, memory: c.PrivateUsage as u64 } });
                     }
                 }
                 more = Process32NextW(s, &mut e).is_ok();
@@ -151,21 +319,14 @@ impl Sampler {
         self.per_process = seen;
         self.process_total = total;
         self.top_at = Some(now);
-        let mut out: Vec<Process> = by_exe.into_iter().map(|(exe, (cpu, memory))| Process { exe, cpu, memory }).collect();
-        if by_memory {
-            out.sort_by_key(|p| std::cmp::Reverse(p.memory));
-        } else {
-            out.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(b.memory.cmp(&a.memory)));
-        }
-        out.truncate(n);
-        out
+        top(&samples, n, by_memory)
     }
 }
 
 fn process_cpu(old: Option<(u64, u64)>, created: u64, used: u64, dt: u64) -> f32 {
     match old {
         // Ignore a reused PID so a new process does not inherit an old one's CPU delta.
-        Some((old_created, old_used)) if old_created == created && dt > 0 => used.saturating_sub(old_used) as f32 / dt as f32,
+        Some((old_created, old_used)) if created != 0 && old_created == created && dt > 0 => used.saturating_sub(old_used) as f32 / dt as f32,
         _ => 0.0,
     }
 }
@@ -246,6 +407,16 @@ mod tests {
         assert_eq!(busy((500, 900), (1, 2)), 0.0);
     }
     #[test]
+    fn utility_percent_clamps_like_task_manager() {
+        assert_eq!(utility_load(0.0), Some(0.0));
+        assert_eq!(utility_load(42.5), Some(0.425));
+        assert_eq!(utility_load(100.0), Some(1.0));
+        assert_eq!(utility_load(118.0), Some(1.0));
+        assert_eq!(utility_load(-2.0), Some(0.0));
+        assert_eq!(utility_load(f64::NAN), None);
+        assert_eq!(utility_load(f64::INFINITY), None);
+    }
+    #[test]
     fn process_cpu_ignores_reused_pids_and_clears_state() {
         assert_eq!(process_cpu(None, 10, 50, 100), 0.0);
         assert_eq!(process_cpu(Some((10, 20)), 10, 45, 100), 0.25);
@@ -261,8 +432,10 @@ mod tests {
     fn sample_skips_disks_and_clears_drive_history_when_unused() {
         let mut s = Sampler::default();
         s.drives.insert(0, (10, 20));
-        let out = s.sample(false, false);
+        let out = s.sample(SampleOpts::default());
         assert!(out.disks.is_empty());
         assert!(s.drives.is_empty());
+        assert_eq!(out.cpu_mhz, 0);
+        assert!(out.gpu.is_empty());
     }
 }

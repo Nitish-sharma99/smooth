@@ -377,6 +377,7 @@ pub struct State {
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
+    pub gpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
 
@@ -469,6 +470,7 @@ impl State {
             in_use: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),
+            gpu: Default::default(),
             traffic: Default::default(),
             top: vec![],
             notes: vec![],
@@ -511,6 +513,9 @@ impl State {
             autostart: false,
             resetting: None,
         }
+    }
+    pub fn bar_disk(&self) -> Option<&os::stats::Disk> {
+        self.cfg.bar.shown_disk(&self.stats.disks, |d| d.letter)
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)

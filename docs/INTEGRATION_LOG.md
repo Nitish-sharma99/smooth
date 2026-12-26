@@ -67,12 +67,12 @@
 
 | PR | Author | Feature / Fix | Status | Notes / Conflicts / Adaptations |
 | --- | --- | --- | --- | --- |
-| #511 | `@vijaydotin` | Read CPU usage from `% Processor Utility` (PDH) to match Task Manager | **Planned** | Replaces raw `GetSystemTimes` drift on modern turbo CPUs, with safe fallback. |
-| #286 | `@X1nDi` | Optional GPU island (`Island::Gpu`): load, VRAM, temperature, per-engine breakdown & top GPU apps | **Planned** | Chosen over #594/#141/#512 for hardware LUID selection, `D3DKMTQueryAdapterInfo` temp, and lazy PDH handle teardown when disabled. |
-| #594 (part) | `@pavelsiller` | Optional CPU clock readout (`[bar] cpu = CpuShows::Usage | Both`) | **Planned** | Cherry-pick optional CPU clock only; GPU part superseded by #286. Lazy PDH only when enabled or CPU popover is open. |
-| #343 | `@feelvm` | Group CPU and memory usage under parent apps in widget popovers | **Planned** | Pure core grouping in `crates/core/src/stats.rs` with unit tests. |
-| #442 + #251 | `@cremedebacuri`, `@networkchannel` | Selectable disk drive on Disk island (`[bar] disk_letter`) + smart free-space warning thresholds | **Planned** | Combines drive picker from #442 with large-drive-friendly `disk_color` thresholds from #251. |
-| #530 | `@MMETehrani` | Bluetooth audio battery ring on Status island | **Planned** | Will adapt to be optional via Settings → Bar (`[bar] bluetooth_battery`). |
+| #511 | `@vijaydotin` | Read CPU usage from `% Processor Utility` (PDH) to match Task Manager | **Adapted** | Uses typed `windows::Win32::System::Performance` PDH APIs enabled alongside #286, with `GetSystemTimes` fallback and `utility_load` clamping unit test. |
+| #286 | `@X1nDi` | Optional GPU island (`Island::Gpu`): load, VRAM, temperature, per-engine breakdown & top GPU apps | **Integrated** | Chosen over #594/#141/#512 for hardware LUID selection, `D3DKMTQueryAdapterInfo` temp, and lazy PDH handle teardown when disabled (`StatsAsk` + `SampleOpts`). |
+| #594 (part) | `@pavelsiller` | Optional CPU clock readout (`[bar] cpu = CpuShows::Usage | Both`) | **Adapted** | Cherry-picked optional CPU clock only; GPU part superseded by #286. Adapted `CpuClock` to open/close lazily via `SampleOpts::cpu_clock` ONLY when `CpuShows::Both` or the CPU popover is active. |
+| #343 | `@feelvm` | Group CPU and memory usage under parent apps in widget popovers | **Integrated** | Pure core grouping in `crates/core/src/stats.rs` harmonized with upstream's `top_at` stale-reset, `clear_top()`, and `process_cpu()` PID-reuse guards. |
+| #442 + #251 | `@cremedebacuri`, `@networkchannel` | Selectable disk drive on Disk island (`[bar] disk_letter`) + smart free-space warning thresholds | **Adapted** | Combined #442's drive picker and scrollable disk list with #251's large-drive-friendly `disk_color` thresholds; excluded #251's all-drive summing to preserve per-drive selection. |
+| #530 | `@MMETehrani` | Bluetooth audio battery ring on Status island | **Adapted** | Added `crates/core/src/bt.rs` and gated rendering behind optional Settings → Bar toggle `[bar] bluetooth_battery = true`. |
 
 ---
 
