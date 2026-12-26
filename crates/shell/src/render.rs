@@ -83,7 +83,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
-        "home" => What::Home,
+        "home" => {
+            st.apps.iter_mut().find(|a| a.id == "MSEdge").unwrap().target = r"C:\Apps\msedge.exe".into();
+            st.sound.sessions.push(os::audio::Session { exe: r"C:\Apps\msedge.exe".into(), volume: 0.65, muted: false, playing: true });
+            What::Home
+        }
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
@@ -136,6 +140,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "about" => {
             st.update = new_version(true);
             What::Settings(Page::About)
+        }
+        "reset" | "reset-all" => {
+            let all = name == "reset-all";
+            let p = if all { Page::About } else { Page::Home };
+            st.resetting = Some(if all { Reset::All } else { Reset::Page(p) });
+            What::Settings(p)
         }
         "newer" => {
             st.update = new_version(true);
@@ -389,9 +399,11 @@ fn agent(title: &str, phase: Phase) -> Agent {
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
-    for i in (1..=14).rev() {
-        let g = i as f32 * 1.6;
-        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
+    if st.cfg.look.shadows {
+        for i in (1..=14).rev() {
+            let g = i as f32 * 1.6;
+            p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
+        }
     }
     p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
     p.stroke(r, radius, 1.0, st.pal.rim);

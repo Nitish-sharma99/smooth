@@ -116,6 +116,25 @@ impl Island {
     }
 }
 
+/// The pages of the settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    General,
+    Look,
+    Bar,
+    Home,
+    Search,
+    Alerts,
+    Keys,
+    Ai,
+    Feeds,
+    Privacy,
+    About,
+}
+impl Page {
+    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -144,6 +163,7 @@ pub struct General {
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
     pub clock: Clock,
+    pub clock_seconds: bool,
     pub week_starts_monday: bool,
     pub welcomed: bool,
     /// Ask GitHub for new versions.
@@ -157,6 +177,7 @@ pub struct Look {
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
+    pub shadows: bool,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
@@ -204,10 +225,13 @@ impl Bar {
             self.tray_pins.retain(|k| k != key);
         } else {
             self.tray_pins.push(key.to_owned());
-            if !self.order.contains(&Island::Tray) {
-                let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
-                self.order.insert(at, Island::Tray);
-            }
+            self.show_tray();
+        }
+    }
+    fn show_tray(&mut self) {
+        if !self.order.contains(&Island::Tray) {
+            let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
+            self.order.insert(at, Island::Tray);
         }
     }
 }
@@ -306,6 +330,7 @@ impl Default for General {
             media_keys: true,
             clips_key: true,
             clock: Clock::Auto,
+            clock_seconds: false,
             week_starts_monday: true,
             welcomed: false,
             updates: true,
@@ -318,6 +343,7 @@ impl Default for Look {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
+            shadows: true,
             accent: String::new(),
             font: String::new(),
             numbers: true,
@@ -433,6 +459,53 @@ impl Config {
         c.repair();
         c
     }
+    /// Put back what one page of the settings shows. What is arranged elsewhere stays: pins, icons that
+    /// were chosen, programs that count as games.
+    pub fn reset(&mut self, page: Page) {
+        let new = Config::default();
+        match page {
+            Page::General => {
+                let old = &self.general;
+                self.general =
+                    General { win_key: old.win_key, alt_tab: old.alt_tab, media_keys: old.media_keys, clips_key: old.clips_key, updates: old.updates, welcomed: old.welcomed, ..new.general };
+                self.games.step_aside = new.games.step_aside;
+            }
+            Page::Look => self.look = new.look,
+            Page::Bar => {
+                let old = std::mem::take(&mut self.bar);
+                self.bar = Bar { pins: old.pins, icons: old.icons, start_pins: old.start_pins, tray_pins: old.tray_pins, ..new.bar };
+                if !self.bar.tray_pins.is_empty() {
+                    self.bar.show_tray();
+                }
+            }
+            Page::Home => self.home = new.home,
+            Page::Search => self.search = new.search,
+            Page::Alerts => {
+                self.alerts = Alerts { quiet_when_presenting: self.alerts.quiet_when_presenting, ..new.alerts };
+            }
+            Page::Keys => {
+                let (g, n) = (&mut self.general, new.general);
+                (g.win_key, g.alt_tab, g.media_keys, g.clips_key) = (n.win_key, n.alt_tab, n.media_keys, n.clips_key);
+            }
+            Page::Ai => {
+                self.ai = new.ai;
+                // Its island is switched on that page too.
+                if !self.bar.order.contains(&Island::Ai) {
+                    self.bar.order.push(Island::Ai);
+                }
+            }
+            Page::Feeds => {
+                self.weather = new.weather;
+                self.feeds = Feeds { clipboard: self.feeds.clipboard, skip_secrets: self.feeds.skip_secrets, ..new.feeds };
+            }
+            Page::Privacy => {
+                self.feeds.clipboard = new.feeds.clipboard;
+                self.feeds.skip_secrets = new.feeds.skip_secrets;
+                self.alerts.quiet_when_presenting = new.alerts.quiet_when_presenting;
+            }
+            Page::About => self.general.updates = new.general.updates,
+        }
+    }
     pub fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
@@ -483,7 +556,10 @@ mod tests {
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
+        assert!(Config::default().look.shadows);
+        assert!(!Config::parse("[look]\nshadows = false").look.shadows);
         c.bar.floating_panels = true;
+        c.look.shadows = false;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 
@@ -513,6 +589,145 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    /// Settings in which nothing is as it came.
+    fn all_changed() -> Config {
+        Config::parse(
+            r##"
+[general]
+language = "pl"
+name = "Ola"
+size = "large"
+replace_taskbar = false
+win_key = false
+alt_tab = false
+media_keys = false
+clips_key = false
+clock = "h12"
+clock_seconds = true
+week_starts_monday = false
+welcomed = true
+updates = false
+[look]
+theme = "dark"
+glass = "solid"
+tint = 0.3
+shadows = false
+accent = "#7aa2f7"
+font = "Arial"
+numbers = false
+style = "calm"
+speed = "snappy"
+marquee = false
+rest_elsewhere = true
+album_colour = false
+[bar]
+edge = "top"
+order = ["pill", "apps", "status"]
+all_screens = false
+apps_on = "own"
+floating_panels = true
+hide = "covered"
+reserve_space = false
+icon_size = 20.0
+magnify = false
+middle_click_closes = true
+labels = false
+disk = "activity"
+pins = ["a"]
+hidden_apps = ["b"]
+start_pins = ["c"]
+tray_pins = ["g"]
+[bar.icons]
+a = "x.png"
+[home]
+media = false
+timer = false
+stash = false
+todo = false
+notifications = false
+calendar = false
+focus_minutes = 45
+[weather]
+units = "fahrenheit"
+town = { name = "Ruse", region = "BG", lat = 43.8, lon = 25.9 }
+[search]
+engine = "bing"
+files = false
+recent = false
+all_apps = false
+[alerts]
+do_not_disturb = true
+in_pill = false
+codes = false
+seconds = 10
+agents = "all"
+shots = false
+quiet_when_presenting = true
+muted = ["d"]
+[games]
+step_aside = false
+exes = ["e.exe"]
+[feeds]
+github = "ola"
+calendars = ["https://x/y.ics"]
+clipboard = false
+skip_secrets = false
+[ai]
+t3 = false
+codex = false
+sources = ["f.json"]
+number = "week"
+count = "used"
+detail = "names"
+warn = false
+[ai.accounts]
+claude = "hidden"
+"##,
+        )
+    }
+    /// Every value by its path, so that two settings can be compared.
+    fn values(c: &Config) -> BTreeMap<String, String> {
+        let t = toml::Table::try_from(c).unwrap();
+        t.iter().flat_map(|(s, v)| v.as_table().unwrap().iter().map(move |(k, v)| (format!("{s}.{k}"), v.to_string()))).collect()
+    }
+    #[test]
+    fn all_pages_together_put_everything_back() {
+        let was = all_changed();
+        for (k, v) in values(&Config::default()) {
+            assert_ne!(values(&was).get(&k), Some(&v), "{k} should be changed for this test");
+        }
+        let mut c = was.clone();
+        Page::ALL.into_iter().for_each(|p| c.reset(p));
+        let mut want = Config::default();
+        want.general.welcomed = true;
+        want.games.exes = was.games.exes;
+        (want.bar.pins, want.bar.start_pins, want.bar.icons) = (was.bar.pins, was.bar.start_pins, was.bar.icons);
+        // Icons that stay pinned need their island, or nobody would see them.
+        want.bar.tray_pins = was.bar.tray_pins;
+        want.bar.order.insert(3, Island::Tray);
+        assert_eq!(c, want);
+    }
+    #[test]
+    fn a_page_puts_back_only_its_own() {
+        let was = values(&all_changed());
+        let mut by: BTreeMap<String, Page> = BTreeMap::new();
+        for p in Page::ALL {
+            let mut c = all_changed();
+            c.reset(p);
+            let now = values(&c);
+            let changed: Vec<_> = was.keys().chain(now.keys()).filter(|k| was.get(*k) != now.get(*k)).cloned().collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+            assert!(!changed.is_empty(), "{p:?}");
+            for k in changed {
+                // The island of the AI limits is the one thing that is on two pages.
+                if let (Some(other), true) = (by.insert(k.clone(), p), k != "bar.order") {
+                    panic!("{k} belongs to {other:?} and {p:?}");
+                }
+            }
+        }
+        let mut c = all_changed();
+        c.reset(Page::Ai);
+        assert_eq!(c.bar.order, [Island::Pill, Island::Apps, Island::Status, Island::Ai], "the others stay where they are");
     }
     #[test]
     fn one_bad_value_costs_one_value() {

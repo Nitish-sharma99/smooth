@@ -142,6 +142,19 @@ impl List<'_, '_, '_> {
                 [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
         }
     }
+    /// A button that asks before it does anything.
+    fn reset(&mut self, title: &'static str, sub: &str, sure: &str, what: Reset) {
+        if self.ui.st.resetting != Some(what) {
+            return self.button(title, sub, tr("Reset"), Act::AskReset(what));
+        }
+        let (yes, no) = (tr("Yes, reset"), tr("Cancel"));
+        let wide = |s: &str| self.ui.p.measure(s, 13.0, 600) + 32.0;
+        let (y, n) = (wide(yes), wide(no));
+        let Some(q) = self.row(title, sure, y + n + 8.0) else { return };
+        // The harmless one is where the pointer is, so that a double click changes nothing.
+        self.ui.button(rect(q.right() - n, q.cy() - 16.0, n, 32.0), None, no, Kind::Normal, Act::None);
+        self.ui.button(rect(q.right() - n - 8.0 - y, q.cy() - 16.0, y, 32.0), None, yes, Kind::Primary, Act::Reset(what)).detail = format!("{title}, {sure}");
+    }
     fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
         let w = (self.a.w - 2.0 * ROW_PAD) * 0.36;
         if let Some(q) = self.row(title, sub, w) {
@@ -194,6 +207,7 @@ fn rows(l: &mut List, p: Page) {
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
+            l.toggle(tr("Show seconds"), "", cfg.general.clock_seconds, |c| c.general.clock_seconds ^= true);
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
@@ -212,6 +226,7 @@ fn rows(l: &mut List, p: Page) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
+            l.toggle(tr("Shadows"), tr("Soft shadows behind the bar and panels"), cfg.look.shadows, |c| c.look.shadows ^= true);
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.toggle(tr("Numbers on the sliders"), tr("Each slider shows its value"), cfg.look.numbers, |c| c.look.numbers ^= true);
@@ -467,6 +482,20 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
+    }
+    l.a.cut_top(14.0);
+    let sure = match p {
+        Page::Home | Page::Search | Page::Keys | Page::Privacy | Page::About => tr("This cannot be undone"),
+        _ => tr("What you typed or added here goes too"),
+    };
+    let sub = match p {
+        Page::General => tr("All of it but “Start with Windows” goes back to its default"),
+        _ => tr("Only what is on this page goes back to its default"),
+    };
+    l.reset(tr("Reset this page"), sub, sure, Reset::Page(p));
+    if p == Page::About {
+        l.section(tr("All pages"));
+        l.reset(tr("Reset all settings"), tr("Pinned apps, notes, copied things and “Start with Windows” stay"), tr("Every page goes back to its default. This cannot be undone"), Reset::All);
     }
 }
 

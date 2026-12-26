@@ -194,6 +194,7 @@ pub struct App {
     pub game: bool,
     visible: bool,
     listening: bool,
+    watching_audio: bool,
     used: (String, i64),
     /// The last notification shown, and when.
     said: (String, Instant),
@@ -301,6 +302,7 @@ impl App {
             game: false,
             visible: true,
             listening: false,
+            watching_audio: false,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             failed: 0,
@@ -493,13 +495,27 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
-        // The second hand: a running timer, or a song that is being looked at.
-        let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+        // Only enumerate audio sessions while per-app controls are visible.
+        let watch = match self.panel() {
+            Some(What::Quick(Quick::Sound)) => true,
+            Some(What::Quick(Quick::Main)) => self.st.mixer,
+            Some(What::Home) => self.st.cfg.home.media && self.st.track.is_some(),
+            _ => false,
+        };
+        if watch != self.watching_audio {
+            self.watching_audio = watch;
+            let _ = self.to.audio.send(audio::Cmd::Watch(watch));
+        }
+        // The second hand: a running timer, a clock with seconds, or a song that is being looked at.
+        let home = self.panel() == Some(&What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
+        } else if self.st.cfg.general.clock_seconds && bar {
+            let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_millis()) as u64;
+            self.after(Tick::Second, 1000 - ms + 15);
         } else if home && playing {
             self.after(Tick::Second, 1000);
         }
@@ -536,6 +552,10 @@ impl App {
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Second => {
+                if self.st.cfg.general.clock_seconds {
+                    self.st.now = util::local_now();
+                    self.dirty |= topic::CLOCK;
+                }
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
@@ -1666,8 +1686,6 @@ impl App {
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
-        let watch = matches!(w, What::Quick(Quick::Sound));
-        let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
@@ -1709,14 +1727,19 @@ impl App {
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {
-                let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
-                    self.st.drafts.insert(f, TextBox::new(t));
-                }
+                self.st.resetting = None;
+                self.fill_fields();
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
             }
             _ => {}
+        }
+    }
+    /// The fields in the settings say what is set.
+    pub fn fill_fields(&mut self) {
+        let c = &self.st.cfg;
+        for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+            self.st.drafts.insert(f, TextBox::new(t));
         }
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
@@ -1731,7 +1754,6 @@ impl App {
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
         }
-        let _ = self.to.audio.send(audio::Cmd::Watch(false));
         self.focus = None;
         self.soft = false;
         self.switch_cursor = None;

@@ -45,11 +45,11 @@
 | PR | Author | Feature / Fix | Status | Notes / Conflicts / Adaptations |
 | --- | --- | --- | --- | --- |
 | #157 | `@desmonub` | Percentage numbers on volume, brightness, mixer, tint & icon-size sliders (`[look] numbers = true`) | **Integrated** | Already integrated on `main` (`d3e64c3`) and preserved through upstream merge. |
-| #582 | `@andrushikk` | Per-app volume slider & mute on Home music card | **Planned** | Will adapt to watch audio sessions only while music card is shown and respect `[look] numbers` for `%` readout. |
-| #575 | `@pavelsiller` | Click album cover or track title in Home card to focus/launch media player | **Planned** | Clean UI enhancement in `views/home.rs`. |
-| #138 | `@edeyow` | Optional seconds on bar clock (`[general] clock_seconds = false`) | **Planned** | Optional toggle under Settings → General; ticks every second only when enabled and visible. |
-| #357 | `@ipadairm2` | Optional glass shadows toggle (`[look] shadows = true`) | **Planned** | Optional toggle under Settings → Appearance. |
-| #437 | `@daviddimi` | Reset settings per page or all pages with inline confirmation | **Planned** | Will extend `Config::reset()` & `all_changed()` tests to cover every new setting added across Batches 1–5. |
+| #582 | `@andrushikk` | Per-app volume slider & mute on Home music card | **Adapted** | Demand-driven audio session watching (`watching_audio` in `demand()`), wheel scroll support on the card slider, and adapted `%` readout to respect `[look] numbers`. |
+| #575 | `@pavelsiller` | Click album cover or track title in Home card to focus/launch media player | **Integrated** | Harmonized cleanly with #582 in `views/home.rs`. |
+| #138 | `@edeyow` | Optional seconds on bar clock (`[general] clock_seconds = false`) | **Adapted** | Optional toggle under Settings → General; adapted `demand()` to only schedule `Tick::Second` while the bar itself is visible (`bar`), avoiding wakeups when hidden or in a game. |
+| #357 | `@ipadairm2` | Optional glass shadows toggle (`[look] shadows = true`) | **Integrated** | Optional toggle under Settings → Appearance (`GlassStyle::shadow_on`, `Overlay::shadow`, `render::glass`). |
+| #437 | `@daviddimi` | Reset settings per page or all pages with inline confirmation | **Adapted** | Extended `Config::reset()` and `all_changed()` integrity tests to cover every Batch 1 & Batch 2 setting (`clock_seconds`, `shadows`, `numbers`, `rest_elsewhere`, `skip_secrets`, `quiet_when_presenting`). |
 
 ---
 
