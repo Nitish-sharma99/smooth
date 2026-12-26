@@ -60,7 +60,6 @@ choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
-choice!(Lang { Auto, En, Pl });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -174,7 +173,8 @@ pub struct Config {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
-    pub language: Lang,
+    /// `auto`, or the code of one of the languages in `i18n`.
+    pub language: String,
     pub name: String,
     pub size: Size,
     pub replace_taskbar: bool,
@@ -395,7 +395,7 @@ pub struct Ai {
 impl Default for General {
     fn default() -> Self {
         Self {
-            language: Lang::Auto,
+            language: crate::i18n::AUTO.into(),
             name: String::new(),
             size: Size::Normal,
             replace_taskbar: true,
@@ -508,7 +508,7 @@ impl Ai {
             Count::Left => tr("{} left"),
             Count::Used => tr("{} used"),
         };
-        words.replace("{}", &format!("{n}%"))
+        words.replace("{}", &crate::i18n::percent(n))
     }
 }
 impl Config {
@@ -545,6 +545,10 @@ impl Config {
         };
         c.repair();
         c
+    }
+    /// Does anything need the notifications of other programs? If not, nobody reads them.
+    pub fn reads_notifications(&self) -> bool {
+        self.home.notifications || self.alerts.in_pill || self.alerts.codes
     }
     /// Put back what one page of the settings shows. What is arranged elsewhere stays: pins, icons that
     /// were chosen, programs that count as games.
@@ -594,6 +598,10 @@ impl Config {
         }
     }
     pub fn repair(&mut self) {
+        // A language this version does not have, from a newer one or a typo, follows the system.
+        if crate::i18n::find(&self.general.language).is_none() {
+            self.general.language = crate::i18n::AUTO.into();
+        }
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
         self.bar.disk_letter = self.bar.disk_letter.filter(char::is_ascii_alphabetic).map(|l| l.to_ascii_uppercase());
@@ -855,6 +863,15 @@ claude = "hidden"
         let mut c = all_changed();
         c.reset(Page::Ai);
         assert_eq!(c.bar.order, [Island::Pill, Island::Apps, Island::Status, Island::Ai], "the others stay where they are");
+    }
+    #[test]
+    fn languages_round_trip() {
+        for lang in ["auto", "en", "pl", "ru"] {
+            let c = Config::parse(&format!("[general]\nlanguage = \"{lang}\"\n"));
+            assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+            assert_eq!(c.general.language, lang);
+        }
+        assert_eq!(Config::parse("[general]\nlanguage = \"unknown\"\n").general.language, "auto");
     }
     #[test]
     fn one_bad_value_costs_one_value() {

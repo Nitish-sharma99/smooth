@@ -5,7 +5,7 @@ use crate::ui::*;
 use smooth_compose::Align;
 use smooth_core::config::Home;
 use smooth_core::date::{clock, countdown, minutes};
-use smooth_core::i18n::{capital, long_date, month, tr, weekday_short};
+use smooth_core::i18n::{capital, long_date, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
@@ -314,12 +314,12 @@ fn timer(ui: &mut Ui, r: Rect) {
     a.cut_right(6.0);
     let focus = a.cut_right(114.0);
     let focus_label = if h.focus_break > 0 { format!("{} / {}", h.focus_minutes, h.focus_break) } else { format!("{} {}", tr("Focus"), h.focus_minutes) };
-    ui.button(focus, Some(g::FOCUS), &focus_label, Kind::Primary, Act::Focus).label = format!("{} {} min", tr("Focus"), h.focus_minutes);
+    ui.button(focus, Some(g::FOCUS), &focus_label, Kind::Primary, Act::Focus).label = format!("{} {} {}", tr("Focus"), h.focus_minutes, tr("min"));
     a.cut_right(6.0);
     for n in [h.quick_timers[1], h.quick_timers[0]] {
         let short = Home::short_minutes(n);
         let w = (ui.p.measure(&short, 13.0, 600) + 18.0).clamp(44.0, 62.0);
-        ui.button(a.cut_right(w), None, &short, Kind::Normal, Act::Timer(n * 60)).label = format!("{} {n} min", tr("Timer"));
+        ui.button(a.cut_right(w), None, &short, Kind::Normal, Act::Timer(n * 60)).label = format!("{} {n} {}", tr("Timer"), tr("min"));
         a.cut_right(6.0);
     }
     ui.spot(a, tr("Set a timer"), 10.0, Act::Field(Field::Timer)).role = Role::Field;
@@ -417,9 +417,9 @@ pub fn ago(st: &State, utc: i64) -> String {
     let s = (super::bar::utc(st) - utc).max(0);
     match s {
         0..=59 => tr("now").into(),
-        60..=3599 => format!("{} min", s / 60),
-        3600..=86399 => format!("{} h", s / 3600),
-        _ => smooth_core::i18n::plural((s / 86400) as u64, "day", "days", ["dzień", "dni", "dni"]),
+        60..=3599 => format!("{} {}", s / 60, tr("min")),
+        3600..=86399 => format!("{} {}", s / 3600, tr("h")),
+        _ => smooth_core::i18n::plural((s / 86400) as u64, "day", "days"),
     }
 }
 
@@ -507,7 +507,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     if st.day != today {
         ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
-    let title = format!("{} {}", month(st.day.m), st.day.y);
+    let title = smooth_core::i18n::month_year(st.day);
     let w = ui.p.measure(&title, 14.0, 600) + 34.0;
     let mut t = head.cut_left(w);
     ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);

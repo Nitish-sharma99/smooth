@@ -3,6 +3,41 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.0
+
+### New
+
+- Full upstream `fursonek/smooth` 0.6.0 support merged with all custom fork features (slider percentages, GPU island, CPU clock & Utility load, Disk picker, BT battery ring, Antigravity limits, Mic mute, Night light, Pomodoro breaks, clipboard Colours & secret skipping, Hibernate, Alt+Tab close ×, settings reset, clock seconds, glass shadows).
+- Smooth speaks 16 languages (English, Czech, German, Spanish, French, Italian, Hungarian, Polish, Portuguese, Vietnamese, Turkish, Russian, Japanese, Korean, Simplified and Traditional Chinese) including all custom fork settings, under Settings → General → Language.
+- Date and timer quick-add work in all 16 languages and installed keyboard layouts.
+- Win and Alt+Tab work in full-screen games following Settings → Shortcuts, with automatic cursor release and direct Run dialog support.
+- The Show desktop island sits neatly in the bar corner when placed at the end of the row and yields to open panels.
+- Hardened two-job release workflow: Windows builds read-only and Ubuntu verifies SHA-256, attests provenance, and publishes.
+
+### Better
+
+- Login codes from notifications are never written to disk unless pinned, and older saved codes are removed automatically on startup.
+- Notifications are read only while the home panel, pill, or login codes need them.
+- Music visualizer bars adapt to quiet songs and follow whichever audio output the player is using.
+- Internet calendar downloads have safety limits, and uninstall cleans up Smooth helper files cleanly (#534).
+- Auto-updater continues targeting `Nitish-sharma99/smooth` and rejects official upstream URLs so customized builds are never overwritten.
+
+### Fixed
+
+- The bar stays visible while a tray-icon menu is open.
+- Centered incomplete last row in Alt+Tab (#611) while keeping close (×) buttons and arrow navigation (#574).
+- "Draw on it" opens newer Snipping Tool versions properly (#619).
+- Pressing Space on a focused button no longer types a space into the search box (#612).
+- Timer and quick-add understand "30 seconds", "1 minute", and "3 pm, room 5" (#609, #610).
+
+Upstream 0.6.0 language contributors: @AlexBrin, @ltwpzhg3794-cmyk, @NikolaJyun, @giorno3247, @nazunamoe, @networkchannel, @pavelsiller, @ardakrt, @aquirozdev, @DeadforKen, @miguepaintball, @VitorAf0nso, @luh3o, @recn1, @23xjzjdfqif123175, @Carpethuret, and @Taekominami.
+
+Upstream 0.6.0 contributors (with @fursonek): @4i8, @9050nasser, @AakashMutum, @adityasinha-4real, @akashsaladi, @benoitzelsmann, @BlackSoul1337, @CJKaufman, @cremedebacuri, @Danielxpj, @daviddimi, @demacrook, @DizaDesire, @dxrk666, @fransobral, @GOLDSTEALTH, @Hasher95, @Incognito391, @Istiak-ahamed, @lemon079, @lunar-me, @mirpri, @MMETehrani, @Normolo, @p4c1f1cu5, @pyrosensei.
+
+More upstream 0.6.0 contributors: @RevKM, @rudycelekli, @saltlake002, @ssh-gaurav, @uqruu8, @vijaydotin, @vladimirdeynichenko, @VoolFI71, @webtools-dotcom, @X1nDi, @Xiasts, @yrCodem, @yuvrajsarvaiya505-lgtm, @damian5602, @melkor2193, and @brnmadalena.
+
+Custom fork features preserved from 0.6.0 — see `docs/INTEGRATION_LOG.md` for full PR attribution. GNU GPL-3.0-only (`LICENSE`, MIT / Apache-2.0 for `motion`, `shapes`, and `compose`).
+
 ## 0.6.0
 
 ### New

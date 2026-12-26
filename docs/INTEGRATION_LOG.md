@@ -1,9 +1,9 @@
 # Custom Smooth Feature Integration Log
 
 - **Fork**: `Nitish-sharma99/smooth`
-- **Upstream Base**: `fursonek/smooth` `main` (`918c62f`, merged cleanly into `integration/custom-smooth`)
-- **Integration Branch**: `integration/custom-smooth`
-- **Target Release**: `v0.6.0` (Batches 1–5 integrated and verified on Windows CI)
+- **Upstream Base**: `fursonek/smooth` `v0.6.0` (`f8599a8`, merged cleanly into `integration/v0.7.0`)
+- **Integration Branch**: `integration/v0.7.0`
+- **Target Release**: `v0.7.0` (Upstream `v0.6.0` + Batches 1–5 custom features)
 - **Auto-updater Target**: `Nitish-sharma99/smooth` (rejects upstream `fursonek/smooth` URLs so customized builds are never overwritten by official upstream releases)
 - **License**: GPL-3.0-only (`LICENSE`), with MIT / Apache-2.0 preserved for `smooth-motion`, `smooth-shapes`, and `smooth-compose`. All upstream contributor attributions are preserved below and in `CHANGELOG.md`.
 
@@ -93,6 +93,29 @@
 | #556 | `@ssh-gaurav` | Open Sound mixer with `Ctrl+Win+V` | **Adapted** | Adapted with Batch 1 #546 early Win mask (`mask: down && !was`) and upstream 3-arg `toggle(self, What::Quick(Quick::Sound), false)`; listed under Settings → Shortcuts. |
 | #531 | `@MMETehrani` | `Win+N` shortcut to toggle Notifications | **Adapted** | Harmonized with Batch 1 #546 early Win mask and multi-monitor `toggle` in `input.rs`; listed under Settings → Shortcuts. |
 | #307 | `@uqruu8` | *Show again* option in Start context menu for hidden bar apps | **Integrated** | Added hidden-app unhide action in `crates/shell/src/search.rs::with_app()`. |
+
+---
+
+## Batch 6 — Upstream v0.6.0 Sync (`fursonek/smooth` `f8599a8` → Custom `v0.7.0`)
+
+| PR / Commit | Author | Feature / Fix | Status | Notes / Conflicts / Adaptations |
+| --- | --- | --- | --- | --- |
+| #475, #10, #505, #27, #523, #249, #567, #36, #105, #177, #456, #414 | `@fursonek` & language contributors | 16-language UI (`crates/core/src/lang/*.txt`) & multilingual date/timer parsing | **Integrated** | Replaced legacy `pl.txt` with `lang/*.txt`, added `Menu::Language` picker, updated `Ai::says()` / `bar::percent` / `i18n::span` / `i18n::exact` / 3-arg `plural()`, and translated all 54 custom fork strings across all 15 non-English catalogs (`catalogs_are_whole` green). |
+| #562, `66d8544`, `e2db693`, `0fc496b` | `@fursonek` | Full-screen game shortcut handling, Run dialog & cursor release | **Integrated** | Adopted upstream `keys.rs` (`WIN_ONLY`, `NOTES`, `deaf`/`hidden`, `Key::Native`), `taskbar::run_dialog()`, `win::cursor_confined()`/`release_cursor()`, and `app.rs` game focus handling alongside fork's Alt+Tab close button (#574). |
+| `07d4f48` | `@fursonek` | Never persist notification login codes to disk unless pinned | **Integrated** | Kept `lasting` serializer & `forget_codes()` on startup alongside fork's `looks_secret()` (#452) and 100-colour shelf (#445) in `stash.rs`. |
+| `a32f6ac` | `@fursonek` | Read notifications only while home panel, pill, or login codes need them | **Integrated** | Adopted `Config::reads_notifications()` and dynamic `to.notes` start/stop in `app.rs` + `acts.rs`. |
+| `70764a4` | `@fursonek` | Safety limits on internet calendar parsing & downloads | **Integrated** | Merged cleanly in `crates/core/src/ics.rs`. |
+| #534 | `@fursonek` | Clean uninstall (`store::forget`, `clean_beside`, `claude_undo`, `before_us`) | **Integrated** | Cleanly merged in `store.rs`, `update.rs`, and `install.rs`. |
+| `c4416a4` | `@fursonek` | Adaptive dB audio visualizer & per-player output selection | **Integrated** | Merged `listen(app, ...)`, `output_of`, and `Dance` in `audio.rs` alongside fork's microphone mute (#436) and demand-driven `watching_audio` (#582). |
+| `fc9081f` | `@fursonek` | Keep bar visible while tray-icon menu is open | **Integrated** | Merged `wins::menu_of()` (alongside fork's `screen_of()`) and `in_tray_menu()` in `app.rs`. |
+| #463 (corner) | `@fursonek`, `@damian5602` | Place Show desktop button in bar corner with full corner hit-target | **Integrated** | Adopted upstream `layout.rs` corner placement, `overlay.rs::to_the_edge` corner hit-testing, and `acts.rs::show_desktop()`. |
+| #609, #610 | `@fursonek` | Parse `"30 seconds"`, `"1 minute"`, and `"3 pm, room 5"` | **Integrated** | Cleanly merged in `quickadd.rs`. |
+| #611 | `@fursonek` | Center incomplete last row in Alt+Tab | **Integrated** | Combined `cell(i, n, cols)` with fork's `adjacent_row()` and close (`×`) buttons (#574) in `views/switcher.rs`. |
+| #612 | `@fursonek` | Prevent Spacebar button press from also typing into search | **Integrated** | Adopted `key_used` in `app.rs` and `input.rs`. |
+| #619 | `@fursonek` | Snipping Tool "Draw on it" compatibility fix | **Integrated** | Merged cleanly in `crates/shell/src/views/` / platform helper. |
+| `1043222` | `@fursonek` | Hardened two-job release provenance workflow | **Integrated** | Read-only Windows `build` job + Ubuntu `publish` job (`sha256sum --check --strict`, `actions/attest@v4`, `gh release create`, `python3 .github/announce.py`). |
+
+*Note*: The following 16 PRs previously integrated in Batches 1–5 also landed in upstream `fursonek/smooth` `v0.6.0` and were harmonized cleanly: `#463`, `#515`, `#520`, `#522`, `#531`, `#532`, `#539`, `#546`, `#552`, `#554`, `#556`, `#560`, `#575`, `#581`, `#588`, `#598`.
 
 ---
 

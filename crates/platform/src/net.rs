@@ -162,14 +162,14 @@ impl Wlan {
             Ok(out)
         }
     }
-    fn list(&self) -> std::result::Result<Vec<Wifi>, u32> {
-        self.entries().map(|v| v.into_iter().map(|e| e.wifi).collect())
-    }
     fn read(&self, net: &mut Net) {
         match self.list() {
             Ok(l) => (net.networks, net.blocked) = (l, false),
             Err(e) => net.blocked = e == ERROR_ACCESS_DENIED.0,
         }
+    }
+    fn list(&self) -> std::result::Result<Vec<Wifi>, u32> {
+        self.entries().map(|v| v.into_iter().map(|e| e.wifi).collect())
     }
     /// `Some(forget_on_fail)` when a connection attempt started.
     fn connect(&self, ssid: &str, password: Option<&str>) -> Option<bool> {
@@ -461,7 +461,6 @@ mod tests {
         let until = Instant::now();
         assert!(matches!(Scan::next(&rx, Some(until)), Some(Cmd::Scanned(t)) if t == until));
     }
-
     #[test]
     fn open_profile() {
         let p = profile_for("open", "", DOT11_AUTH_ALGO_80211_OPEN, DOT11_CIPHER_ALGO_NONE).unwrap();
