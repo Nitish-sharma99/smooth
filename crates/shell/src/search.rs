@@ -71,6 +71,10 @@ pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
     v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
     let bar = st.pins().iter().any(|p| p == id);
     v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
+    if st.cfg.bar.hidden_apps.iter().any(|x| x == id) {
+        let k = id.to_string();
+        v.push((g::HIDE, tr("Show again"), Act::Set(std::rc::Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k)))));
+    }
     let gone = match st.app(id).map_or(&Remove::No, |a| &a.remove) {
         Remove::No => vec![],
         // Steam asks by itself, and the list of Windows has a button of its own.
@@ -115,19 +119,24 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
     }
     for a in &st.apps {
-        if let Some(s) = search::score(q, &a.name) {
+        let by_name = search::score(q, &a.name);
+        let by_target = search::target_name(&a.target).and_then(|t| search::score(q, t)).map(|s| s - 35);
+        if let Some(s) = by_name.max(by_target) {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 13] = [
+    let quiet = st.sound.mic == Some(true);
+    let commands: [(&'static str, char, Act); 15] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
+        ("Hibernate", g::CLOCK, Act::Session(Session::Hibernate)),
         ("Restart", g::RESTART, Act::Session(Session::Restart)),
         ("Shut down", g::POWER, Act::Session(Session::ShutDown)),
         ("Sign out", g::SIGN_OUT, Act::Session(Session::SignOut)),
+        (if quiet { "Unmute microphone" } else { "Mute microphone" }, if quiet { g::MIC } else { g::MIC_OFF }, Act::Mic(!quiet)),
         ("Focus", g::FOCUS, Act::Focus),
         ("Quick settings", g::SETTINGS, Act::Open(What::Quick(Quick::Main))),
         ("Screenshot", g::PICTURE, Act::Url("ms-screenclip:".into())),
@@ -137,7 +146,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Weather", g::SUN, Act::Open(What::Weather)),
     ];
     for (name, glyph, act) in commands {
-        if name == "Weather" && st.weather.is_none() {
+        if name == "Weather" && st.weather.is_none() || name == "Hibernate" && !st.can_hibernate || name.ends_with("microphone") && st.sound.mic.is_none() {
             continue;
         }
         if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
@@ -185,6 +194,7 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
+        st.can_hibernate = true;
         st
     }
     #[test]
@@ -197,8 +207,18 @@ mod tests {
         assert_eq!(first("yt lofi beats"), "YouTube: lofi beats");
         assert_eq!(first("rust-lang.org"), "rust-lang.org");
         assert_eq!(first("shut"), "Shut down");
+        assert_eq!(first("hiber"), "Hibernate");
         assert_eq!(first("how tall is the eiffel tower"), "how tall is the eiffel tower");
         assert!(results(&st, "  ").is_empty());
+    }
+    #[test]
+    fn hibernate_is_only_offered_while_windows_has_it() {
+        let mut st = state();
+        let listed = |st: &State| results(st, "hiber").iter().any(|h| h.title == "Hibernate" && matches!(h.act, Act::Session(Session::Hibernate)));
+        assert!(listed(&st));
+        st.can_hibernate = false;
+        assert!(!listed(&st));
+        assert!(!results(&st, "hiber").iter().any(|h| matches!(h.act, Act::Session(Session::Hibernate))));
     }
     #[test]
     fn pinning_from_the_results_can_be_taken_back() {
@@ -258,5 +278,13 @@ mod tests {
         let after = refresh(&st, "notep", &prev);
         assert!(!after.iter().any(|h| matches!(&h.act, Act::Launch(id) if id == "notepad")));
         assert!(after.iter().any(|h| matches!(&h.icon, IconRef::File(p) if p == r"C:\notes.txt")));
+    }
+    #[test]
+    fn finds_localized_app_by_executable_name_and_skips_wrappers() {
+        let mut st = state();
+        st.apps.push(smooth_platform::apps::App { id: "cmd".into(), name: "Komut İstemi".into(), target: r"C:\Windows\System32\cmd.exe".into(), ..Default::default() });
+        st.apps.push(smooth_platform::apps::App { id: "discord".into(), name: "Discord".into(), target: r"C:\Users\me\AppData\Local\Discord\Update.exe".into(), ..Default::default() });
+        assert_eq!(results(&st, "cmd")[0].title, "Komut İstemi");
+        assert!(!results(&st, "update").iter().any(|h| h.title == "Discord"));
     }
 }

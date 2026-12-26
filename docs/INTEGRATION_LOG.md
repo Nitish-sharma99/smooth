@@ -80,19 +80,19 @@
 
 | PR | Author | Feature / Fix | Status | Notes / Conflicts / Adaptations |
 | --- | --- | --- | --- | --- |
-| #436 | `@daviddimi` | Mute all microphones with one click (Quick Settings, Status island, Start search) | **Planned** | Event-driven WASAPI capture endpoint mute; zero polling. |
-| #230 | `@X1nDi` | Toggle Windows Night light directly from Quick Settings | **Planned** | Direct Windows registry CloudStore state toggle. |
-| #554 | `@4i8` | Clear clipboard list & inline row Copy / Keep / Delete actions | **Planned** | Works alongside #445 in clipboard view. |
-| #445 | `@Devilkil` | Dedicated Colours tab in clipboard history with swatches & CSS copy | **Planned** | Adds 100-color shelf, color picker button, and right-click `rgb()`/`hsl()` copy. |
-| #454 | `@Sypho144iq` | Pomodoro Focus breaks & configurable quick timers inline in Home panel | **Planned** | Ensures `KeptTimer` backward compatibility via `#[serde(default)]`. |
-| #451 + #180 | `@Sypho144iq`, `@VitorAf0nso` | Search apps by executable name, skip generated folders & 1-typo fuzzy matching | **Planned** | Harmonized in `crates/core/src/search.rs` and `crates/platform/src/files.rs`. |
-| #340 | `@Ravindusasanka1` | Hibernate in Power menu and Start search | **Planned** | **Adapted**: will remove the PR's 1-second background polling thread (`watch_hibernate`) and instead check `power::can_hibernate()` on startup, `Ev::Power`, `Ev::Resumed`, and when opening `Menu::Power` / `What::Start`. |
-| #463 | `@damian5602` | Optional Show desktop island (`Island::ShowDesktop`, off by default) | **Planned** | Chosen over 5 overlapping PRs because it posts `WM_COMMAND 407` directly to Explorer without simulating `Win+D`. |
-| #574 | `@andrushikk` | Close button (`×`) on each Alt+Tab window card | **Planned** | Chosen over #226 for `remove_switch_window`, click-target race guard, and keyboard nav skipping close buttons; harmonized with #598. |
-| #588 | `@pavelsiller` | Open Start with `Ctrl+Esc` | **Planned** | Clean low-level hook addition in `keys.rs`. |
-| #556 | `@ssh-gaurav` | Open Sound mixer with `Ctrl+Win+V` | **Planned** | Will adapt with #546 early Win mask (`mask: down && !was`). |
-| #531 | `@MMETehrani` | `Win+N` shortcut to toggle Notifications | **Planned** | Clean shortcut integration in `keys.rs` & `input.rs`. |
-| #307 | `@uqruu8` | *Show again* option in Start context menu for hidden bar apps | **Planned** | Small usability improvement in `views/menus.rs`. |
+| #436 | `@daviddimi` | Mute all microphones with one click (Quick Settings, Status island, Start search) | **Integrated** | Added `crates/core/src/mic.rs` + event-driven WASAPI capture endpoint mute in `audio.rs`, quick-mute Status button, Quick Settings footer button, and Start search command; zero polling. |
+| #230 | `@X1nDi` | Toggle Windows Night light directly from Quick Settings | **Integrated** | Added `crates/core/src/night_light.rs` + `crates/platform/src/night_light.rs` CloudStore binary parser/writer and debounced `Switch` state machine; preserved async `power::Pick::Refresh`. |
+| #554 | `@4i8` | Clear clipboard list & inline row Copy / Keep / Delete actions | **Integrated** | Added Clear button on left of toolbar and inline row actions on selected row in `views/clips.rs`; harmonized cleanly alongside #445's Colours tab. |
+| #445 | `@Devilkil` | Dedicated Colours tab in clipboard history with swatches & CSS copy | **Integrated** | Added `Sort::Colours`, 100-colour shelf in `stash.rs`, `css_rgb()`/`css_hsl()` in `shapes/color.rs`, Colour picker button on Colours tab, and right-click RGB/HSL copy items in `views/menu.rs`. |
+| #454 | `@Sypho144iq` | Pomodoro Focus breaks & configurable quick timers inline in Home panel | **Integrated** | Added `focus_break` (default `0`) & `quick_timers` (`[5, 15]`), inline setup panel with presets/steppers, break auto-start & pill label, `KeptTimer` backward compatibility, and `all_changed()` reset-test coverage. |
+| #451 + #180 | `@Sypho144iq`, `@VitorAf0nso` | Search apps by executable name, skip generated folders & 1-typo fuzzy matching | **Integrated** | Combined `slip()` 1-typo matcher (#180) and `target_name()` exe-name fallback + `files.rs` noise-folder filter & over-fetch (#451). |
+| #340 | `@Ravindusasanka1` | Hibernate in Power menu and Start search | **Adapted** | Removed the PR's 1-second background polling thread (`watch_hibernate`); instead refreshes `power::can_hibernate()` on startup, `Tick::Minute`, `Ev::Power`, `Ev::Resumed`, `What::Start`, and `Menu::Power` (zero idle CPU). |
+| #463 | `@damian5602` | Optional Show desktop island (`Island::ShowDesktop`, off by default) | **Adapted** | Chosen over 5 overlapping PRs; posts `WM_COMMAND 407` directly to Explorer (`taskbar::toggle_desktop()`). Harmonized `s.tip` in `views/bar.rs` with Batch 3's always-on AI hover tooltips (#281). |
+| #574 | `@andrushikk` | Close button (`×`) on each Alt+Tab window card | **Adapted** | Chosen over #226 for `remove_switch_window`, click-target race guard (`window_target`), and `adjacent_row` keyboard nav. Harmonized `close_switch_window()` with Batch 1 #598 (`st.wins.retain`) and #543 (`end_switch(true)`). |
+| #588 | `@pavelsiller` | Open Start with `Ctrl+Esc` | **Integrated** | Low-level hook addition in `keys.rs` (leaves `Ctrl+Shift+Esc` for Task Manager); listed under Settings → Shortcuts. |
+| #556 | `@ssh-gaurav` | Open Sound mixer with `Ctrl+Win+V` | **Adapted** | Adapted with Batch 1 #546 early Win mask (`mask: down && !was`) and upstream 3-arg `toggle(self, What::Quick(Quick::Sound), false)`; listed under Settings → Shortcuts. |
+| #531 | `@MMETehrani` | `Win+N` shortcut to toggle Notifications | **Adapted** | Harmonized with Batch 1 #546 early Win mask and multi-monitor `toggle` in `input.rs`; listed under Settings → Shortcuts. |
+| #307 | `@uqruu8` | *Show again* option in Start context menu for hidden bar apps | **Integrated** | Added hidden-app unhide action in `crates/shell/src/search.rs::with_app()`. |
 
 ---
 

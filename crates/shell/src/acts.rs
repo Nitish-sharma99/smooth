@@ -126,6 +126,13 @@ impl App {
                 self.close(false);
                 wins::activate(h);
             }
+            Act::ShowDesktop => {
+                self.close(false);
+                if !taskbar::toggle_desktop() {
+                    self.say(tr("Could not show the desktop"), tr("Windows Explorer did not receive the command"));
+                }
+            }
+            Act::CloseWindow(h) if self.panel() == Some(&What::Switcher) => self.close_switch_window(h),
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.st.wins.retain(|x| x.hwnd != h);
@@ -146,8 +153,15 @@ impl App {
                 }
                 let _ = self.to.media.send(c);
             }
-            Act::Timer(s) => self.timer(s, false),
-            Act::Focus => self.timer(self.st.cfg.home.focus_minutes * 60, true),
+            Act::Timer(s) => self.start_timer(s, false, false, 0),
+            Act::Focus => self.start_timer(self.st.cfg.home.focus_minutes * 60, true, false, self.st.cfg.home.focus_break * 60),
+            Act::TimerSetup => {
+                self.st.timer_setup ^= true;
+                if self.st.timer_setup {
+                    self.st.month = false;
+                }
+                self.dirty |= topic::VIEW;
+            }
             Act::TimerPause => {
                 if let Some(t) = &mut self.st.timer {
                     match t.paused.take() {
@@ -239,6 +253,9 @@ impl App {
             }
             Act::Month => {
                 self.st.month ^= true;
+                if self.st.month {
+                    self.st.timer_setup = false;
+                }
                 self.dirty |= topic::VIEW;
             }
             Act::EventDelete(i) => {
@@ -261,12 +278,20 @@ impl App {
                 match s {
                     Session::Lock => util::session::lock(),
                     Session::Sleep => util::session::sleep(),
+                    Session::Hibernate => util::session::hibernate(),
                     Session::SignOut => util::session::sign_out(),
                     Session::Restart => util::session::restart(),
                     Session::ShutDown => util::session::shut_down(),
                 }
             }
 
+            Act::NightLight => {
+                if self.night_light.click(smooth_platform::night_light::active()).is_none() {
+                    self.say(tr("Night light"), tr("Not available"));
+                } else if !self.night_light.busy() {
+                    self.later(Tick::NightLight, 150);
+                }
+            }
             Act::Wifi(on) => {
                 self.st.net.wifi = Some(on);
                 let _ = self.to.net.send(net::Cmd::WifiPower(on));
@@ -308,6 +333,10 @@ impl App {
                 self.st.sound.muted ^= true;
                 let _ = self.to.audio.send(audio::Cmd::ToggleMute);
                 self.dirty |= topic::SOUND;
+            }
+            // Shown only once it is true: somebody relies on not being heard.
+            Act::Mic(mute) => {
+                let _ = self.to.audio.send(audio::Cmd::Mic(mute));
             }
             Act::MuteApp(exe, on) => {
                 for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe == exe) {
@@ -485,10 +514,11 @@ impl App {
             apps::launch(&id, admin);
         });
     }
-    fn timer(&mut self, secs: i64, focus: bool) {
-        self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
+    fn start_timer(&mut self, secs: i64, focus: bool, is_break: bool, break_after: i64) {
+        self.st.timer_setup = false;
+        self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus, is_break, break_after });
         self.cancel(Tick::Second);
-        self.dirty |= topic::TIMER;
+        self.dirty |= topic::TIMER | topic::VIEW;
         if self.panel() == Some(&What::Start) {
             self.close(true);
         }
@@ -568,7 +598,7 @@ impl App {
                 if let Some(s) = quickadd::duration(&text) {
                     clear(self);
                     self.set_field(None);
-                    self.timer(s, false);
+                    self.start_timer(s, false, false, 0);
                 }
             }
             Field::WifiPassword => {

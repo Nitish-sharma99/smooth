@@ -65,6 +65,8 @@ pub enum Tick {
     Apps,
     Files,
     Towns,
+    NightLight,
+    NightLightRead,
     Rescan,
     Weather,
     Calendars,
@@ -156,6 +158,7 @@ pub struct App {
     pub shown: Shown,
     pub dirty: u32,
     timers: Vec<(Tick, Instant)>,
+    pub night_light: smooth_core::night_light::Switch,
     pub unsaved: Unsaved,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
@@ -277,6 +280,7 @@ impl App {
             shown: Shown::default(),
             dirty: topic::ALL,
             timers: vec![],
+            night_light: Default::default(),
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
             walls: HashMap::new(),
@@ -651,6 +655,30 @@ impl App {
                 let q = self.st.draft(Field::Town).trim().to_string();
                 if q.chars().count() >= 2 {
                     jobs::towns(&self.link, &q);
+                }
+            }
+            Tick::NightLightRead => {
+                self.st.night_light = os::night_light::active();
+                self.dirty |= topic::VIEW;
+            }
+            Tick::NightLight => {
+                self.st.night_light = os::night_light::active();
+                self.dirty |= topic::VIEW;
+                let Some(on) = self.st.night_light else {
+                    self.night_light = Default::default();
+                    self.say(tr("Night light"), tr("Not available"));
+                    return;
+                };
+                if let Some(target) = self.night_light.next_write(on) {
+                    if os::night_light::set_active(target).is_some() {
+                        // Refresh the tile after the transition, then read again
+                        // before sending any queued clicks to CloudStore.
+                        self.after(Tick::NightLightRead, 350);
+                        self.after(Tick::NightLight, 2_000);
+                    } else {
+                        self.night_light = Default::default();
+                        self.say(tr("Night light"), tr("Not available"));
+                    }
                 }
             }
             Tick::Rescan => {
@@ -1588,6 +1616,16 @@ impl App {
         self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
     }
 
+    /// Hibernate is in the power menu and in search only while Windows has it switched on.
+    fn hibernate_changed(&mut self, on: bool) {
+        if self.st.can_hibernate == on {
+            return;
+        }
+        self.st.can_hibernate = on;
+        self.refresh_search();
+        self.dirty |= topic::POWER | topic::SEARCH | topic::VIEW;
+    }
+
     fn power(&mut self) -> bool {
         let before = self.st.battery;
         let b = power::battery();
@@ -1595,6 +1633,7 @@ impl App {
             self.st.battery = b;
             self.dirty |= topic::POWER;
         }
+        self.hibernate_changed(power::can_hibernate());
         power_source_changed(before, b)
     }
     fn refresh_power(&mut self) {
@@ -1702,6 +1741,7 @@ impl App {
         self.st.mixer = false;
         match w {
             What::Start => {
+                self.hibernate_changed(power::can_hibernate());
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));
@@ -1717,6 +1757,7 @@ impl App {
             }
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
+                self.st.night_light = os::night_light::active();
                 let _ = self.to.light.send(power::Cmd::Refresh);
                 match q {
                     Quick::Wifi | Quick::Bluetooth => {
@@ -1771,6 +1812,7 @@ impl App {
         self.focus = None;
         self.soft = false;
         self.switch_cursor = None;
+        self.st.timer_setup = false;
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
         let mine = wins::foreground();
@@ -1794,6 +1836,9 @@ impl App {
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        if what == What::Menu(Menu::Power) {
+            self.hibernate_changed(power::can_hibernate());
+        }
         self.clear_tray_menu();
         self.shown.tip = None;
         self.cancel(Tick::Tip);
@@ -2018,7 +2063,7 @@ impl App {
             let _ = std::fs::remove_file(kept);
             if let Some(ms) = t.now(util::now()) {
                 let left = Duration::from_millis(ms as u64);
-                self.st.timer = Some(Timer { total: t.total, ends: Instant::now() + left, paused: t.paused.then_some(left), focus: t.focus });
+                self.st.timer = Some(Timer { total: t.total, ends: Instant::now() + left, paused: t.paused.then_some(left), focus: t.focus, is_break: t.is_break, break_after: t.break_after });
             }
         }
         let was = self.memory.clone();
@@ -2086,7 +2131,7 @@ impl App {
     /// A timer goes on in the next copy.
     fn keep_timer(&self) {
         if let Some(t) = &self.st.timer {
-            let t = KeptTimer { total: t.total, left: t.left().as_millis() as i64, at: util::now(), paused: t.paused.is_some(), focus: t.focus };
+            let t = KeptTimer { total: t.total, left: t.left().as_millis() as i64, at: util::now(), paused: t.paused.is_some(), focus: t.focus, is_break: t.is_break, break_after: t.break_after };
             let _ = store::save(&file("timer.json"), &t);
         }
     }
@@ -2096,8 +2141,21 @@ impl App {
         unsafe {
             let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK);
         }
-        let len = smooth_core::date::exact(t.total);
-        self.say(if t.focus { tr("Focus is over") } else { tr("Time is up") }, &len);
+        if t.focus && t.break_after > 0 {
+            let secs = t.break_after;
+            self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus: false, is_break: true, break_after: 0 });
+            self.say(tr("Focus is over"), tr("Break started"));
+        } else {
+            let len = smooth_core::date::exact(t.total);
+            let title = if t.focus {
+                tr("Focus is over")
+            } else if t.is_break {
+                tr("Break is over")
+            } else {
+                tr("Time is up")
+            };
+            self.say(title, &len);
+        }
         self.dirty |= topic::TIMER;
     }
 

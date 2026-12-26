@@ -16,10 +16,13 @@ pub enum Key {
     /// Win+1…9, counted from 0; with Shift: a new window.
     App(usize, bool),
     Quick,
+    Notifications,
     Tray,
     Search,
     /// Win+V: what was copied.
     Clips,
+    /// Ctrl+Win+V: sound mixer.
+    Sound,
     /// Alt+Tab pressed; true goes backwards.
     Switch(bool),
     /// Alt released: go to the chosen window.
@@ -208,18 +211,28 @@ impl Machine {
             self.alt_kept = true;
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::Switch(self.shift)) };
         }
+        // Ctrl+Esc is the standard Windows fallback for Start; Ctrl+Shift+Esc stays Task Manager.
+        if on.win && v == VK_ESCAPE && !self.win && !self.alt && !self.shift && (self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize]) {
+            return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Win) };
+        }
         if on.switching && self.alt {
             self.alt_kept = true;
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::SwitchKey(vk)) };
         }
         if self.win {
-            if !self.alt && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize] {
+            let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+            if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
+                self.kept = true;
+                return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Sound) };
+            }
+            if !self.alt && !ctrl {
                 let k = match vk {
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
                     0x42 if !self.shift => Some(Key::Tray),
+                    0x4E if !self.shift => Some(Key::Notifications),
                     // Win+Shift+S is a screenshot and stays with Windows.
                     0x53 | 0x51 if !self.shift => Some(Key::Search),
                     _ => None,
@@ -536,6 +549,48 @@ mod tests {
         assert_eq!(v[2], Verdict { swallow: true, mask: true, key: Some(Key::App(2, false)) });
         assert_eq!(v[3], Verdict::default());
         assert_eq!(v[4], Verdict { swallow: false, mask: false, key: None });
+    }
+    #[test]
+    fn win_n_opens_notifications() {
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (0x4E, true), (0x4E, false), (LWIN, false)]);
+        assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::Notifications) });
+        assert!(v[2].swallow);
+        assert_eq!(v[3], Verdict { swallow: false, mask: false, key: None });
+    }
+    #[test]
+    fn sound_shortcut() {
+        const CTRL: u16 = VK_LCONTROL.0;
+        const V: u16 = 0x56;
+        // Ctrl then Win then V.
+        let v = run(&mut Machine::default(), &ALL, &[(CTRL, true), (LWIN, true), (V, true), (V, true), (V, false), (LWIN, false), (CTRL, false)]);
+        assert_eq!(v[2], Verdict { swallow: true, mask: true, key: Some(Key::Sound) });
+        assert_eq!((v[3].key, v[3].swallow, v[4].swallow), (None, true, true));
+        assert_eq!(v[5], Verdict { swallow: false, mask: false, key: None }, "start must not open afterwards");
+        // Win then Ctrl then V.
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (CTRL, true), (V, true), (V, false), (CTRL, false), (LWIN, false)]);
+        assert_eq!(v[2], Verdict { swallow: true, mask: true, key: Some(Key::Sound) });
+        assert!(v[3].swallow);
+        // Ctrl+Win+Shift+V and win: false stay with Windows.
+        for (on, keys) in [
+            (ALL, &[(CTRL, true), (LWIN, true), (VK_LSHIFT.0, true), (V, true), (V, false), (VK_LSHIFT.0, false), (LWIN, false), (CTRL, false)][..]),
+            (On { win: false, ..ALL }, &[(CTRL, true), (LWIN, true), (V, true), (V, false), (LWIN, false), (CTRL, false)][..]),
+        ] {
+            assert!(run(&mut Machine::default(), &on, keys).iter().all(|v| *v == Verdict::default()));
+        }
+    }
+    #[test]
+    fn ctrl_esc_opens_start() {
+        const CTRL: u16 = VK_LCONTROL.0;
+        const ESC: u16 = VK_ESCAPE.0;
+        let v = run(&mut Machine::default(), &ALL, &[(CTRL, true), (ESC, true), (ESC, true), (ESC, false), (CTRL, false)]);
+        assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::Win) });
+        assert_eq!(v[2], Verdict { swallow: true, ..Default::default() }, "holding the key does not repeat");
+        assert!(v[3].swallow && !v[4].swallow);
+        // Ctrl+Shift+Esc stays Task Manager, and handing Win back to Windows leaves Ctrl+Esc alone.
+        let v = run(&mut Machine::default(), &ALL, &[(CTRL, true), (VK_LSHIFT.0, true), (ESC, true), (ESC, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()));
+        let v = run(&mut Machine::default(), &On { win: false, ..ALL }, &[(CTRL, true), (ESC, true), (ESC, false), (CTRL, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()));
     }
     #[test]
     fn everything_off_changes_nothing() {

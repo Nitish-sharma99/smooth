@@ -120,6 +120,7 @@ pub enum Slide {
 pub enum Session {
     Lock,
     Sleep,
+    Hibernate,
     SignOut,
     Restart,
     ShutDown,
@@ -159,12 +160,14 @@ pub enum Act {
     EndTask(String),
     EndProcess(u32),
     Window(isize),
+    ShowDesktop,
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
     Focus,
     TimerPause,
     TimerStop,
+    TimerSetup,
     Tab(Tab),
     /// Copy it and put it where the user was writing.
     Paste(u64),
@@ -194,11 +197,14 @@ pub enum Act {
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
+    NightLight,
     Connect(String, bool),
     Disconnect,
     Output(String),
     Mixer,
     Mute,
+    /// Mute all microphones, or none.
+    Mic(bool),
     MuteApp(String, bool),
     Mode(os::power::Mode),
     Plan(u128),
@@ -249,6 +255,10 @@ pub struct Timer {
     pub ends: Instant,
     pub paused: Option<Duration>,
     pub focus: bool,
+    /// Break countdown that follows a focus block; alerts stay unmuted during a break.
+    pub is_break: bool,
+    /// Break duration in seconds started automatically when this focus block finishes (`0` = none).
+    pub break_after: i64,
 }
 impl Timer {
     pub fn left(&self) -> Duration {
@@ -370,8 +380,11 @@ pub struct State {
     pub mixer: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
+    /// Windows has hibernation switched on and offers it in its power menu.
+    pub can_hibernate: bool,
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
+    pub night_light: Option<bool>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
 
@@ -411,6 +424,7 @@ pub struct State {
     pub tab: Tab,
     pub day: Date,
     pub month: bool,
+    pub timer_setup: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
@@ -464,8 +478,10 @@ impl State {
             mixer: false,
             net: Default::default(),
             battery: None,
+            can_hibernate: false,
             screens: vec![],
             mode: None,
+            night_light: None,
             plans: vec![],
             in_use: Default::default(),
             stats: Default::default(),
@@ -498,6 +514,7 @@ impl State {
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
+            timer_setup: false,
             drafts: Default::default(),
             field: None,
             results: vec![],
