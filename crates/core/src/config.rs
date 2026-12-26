@@ -1,6 +1,7 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::color::Color;
 use crate::feeds::Town;
+use crate::i18n::tr;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -307,7 +308,11 @@ pub struct Feeds {
 pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
+    /// Read what the Claude app and Claude Code tell.
+    pub claude: bool,
     pub codex: bool,
+    /// Opt-in: runs `agy.exe usage --json` periodically when enabled.
+    pub antigravity: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -412,7 +417,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, claude: true, codex: true, antigravity: false, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -422,6 +427,16 @@ impl Ai {
             Count::Left => 1.0 - used,
             Count::Used => used,
         }
+    }
+    /// The same in words, for a limit of which `used` per cent are gone: "62% used" or "38% left".
+    /// A number on its own could be read either way.
+    pub fn says(&self, used: f32) -> String {
+        let n = (self.shown(used / 100.0).clamp(0.0, 1.0) * 100.0).round() as u32;
+        let words = match self.count {
+            Count::Left => tr("{} left"),
+            Count::Used => tr("{} used"),
+        };
+        words.replace("{}", &format!("{n}%"))
     }
 }
 impl Config {
@@ -675,7 +690,9 @@ clipboard = false
 skip_secrets = false
 [ai]
 t3 = false
+claude = false
 codex = false
+antigravity = true
 sources = ["f.json"]
 number = "week"
 count = "used"
@@ -742,6 +759,16 @@ claude = "hidden"
     fn limits_count_down_unless_told_otherwise() {
         let ai = |s: &str| Config::parse(s).ai;
         assert_eq!((ai("").shown(0.25), ai("[ai]\ncount = \"used\"\n").shown(0.25)), (0.75, 0.25));
+        assert!(ai("[ai]\ncodex = false\n").claude);
+        assert!(!ai("[ai]\nclaude = false\n").claude);
+        assert!(!ai("[ai]\ncodex = false\n").antigravity);
+        assert!(ai("[ai]\nantigravity = true\n").antigravity);
+    }
+    #[test]
+    fn a_share_says_what_it_is() {
+        let ai = |count| Ai { count, ..Ai::default() };
+        assert_eq!((ai(Count::Used).says(62.0), ai(Count::Left).says(62.0)), ("62% used".into(), "38% left".into()));
+        assert_eq!((ai(Count::Used).says(130.0), ai(Count::Left).says(130.0)), ("100% used".into(), "0% left".into()));
     }
     #[test]
     fn a_broken_file_is_kept() {

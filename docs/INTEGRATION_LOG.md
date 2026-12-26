@@ -57,9 +57,9 @@
 
 | PR | Author | Feature / Fix | Status | Notes / Conflicts / Adaptations |
 | --- | --- | --- | --- | --- |
-| #281 | `@desmonub` | Explicit `"X% left"` / `"X% used"` labels & named window tooltips for AI limits | **Planned** | Improves clarity on bar island and widget. |
-| #520 | `@BlackSoul1337` | Read Claude desktop app local `plan-usage-history.json` & merge with Claude Code | **Planned** | Adds Off / App / Claude Code selector under Settings → AI limits; zero network calls. |
-| #444 | `@vaszuevvas-coder` | Native Antigravity CLI limits (`agy.exe usage --json`) | **Planned** | Chosen over #577/#403/#114/#342 for superior process safety (`CREATE_NO_WINDOW`, 8s timeout + kill, 256 KB cap, `FETCH_LOCK`, `LIMITS_GEN`). Will adapt default to opt-in `antigravity = false` (from #577) so zero subprocesses run unless enabled. |
+| #281 | `@desmonub` | Explicit `"X% left"` / `"X% used"` labels & named window tooltips for AI limits | **Integrated** | Added `Ai::says()` in `config.rs`, named window tooltips on bar hover, widened widget readout, explicit `left`/`used` in `claude_line()`. |
+| #520 | `@BlackSoul1337` | Read Claude desktop app local `plan-usage-history.json` & merge with Claude Code | **Integrated** | Added `Ai::claude`, `usage::claude_app()`, `merge()` reset preservation, `Claude::{Off, App, Code}` segmented picker under Settings → AI limits; zero network calls. |
+| #444 | `@vaszuevvas-coder` | Native Antigravity CLI limits (`agy.exe usage --json`) | **Adapted** | Chosen over #577/#403/#114/#342 for process safety (`CREATE_NO_WINDOW`, 8s timeout + kill, 256 KB cap, `FETCH_LOCK`, `LIMITS_GEN`). Adapted default to opt-in `[ai] antigravity = false` (from #577) so zero subprocesses run unless enabled, and preserved upstream's `codex_since` guard alongside `LIMITS_GEN`. |
 
 ---
 

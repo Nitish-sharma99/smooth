@@ -306,7 +306,13 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let mut h = q.cut_top(HEAD).inset(0.0, 1.0);
     h.h = 22.0;
     // The program of that service lends its icon, if it is here.
-    let app = st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(&p.maker)).or_else(|| st.apps.iter().find(|a| a.name.starts_with(&p.maker)));
+    let maker_low = p.maker.to_ascii_lowercase();
+    let app = st
+        .apps
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case(&p.maker))
+        .or_else(|| st.apps.iter().find(|a| a.name.starts_with(&p.maker)))
+        .or_else(|| (!maker_low.is_empty()).then(|| st.apps.iter().find(|a| a.name.to_ascii_lowercase().contains(&maker_low))).flatten());
     let icon = h.cut_left(22.0);
     match app {
         Some(a) => ui.picture(&IconRef::App(a.id.clone()), icon),
@@ -329,7 +335,9 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let v = w.used / 100.0;
         let shown = st.cfg.ai.shown(v);
         let mut t = l.cut_top(20.0);
-        ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
+        let said = st.cfg.ai.says(w.used);
+        let wide = ui.p.measure(&said, 13.0, 600) + 12.0;
+        ui.right(&said, t.cut_right(wide), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
         let left = w.resets_at - now;
         let when = match left {
             _ if w.resets_at == 0 => String::new(),

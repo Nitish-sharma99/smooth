@@ -1,5 +1,5 @@
 //! Settings. Each page is a list of rows; every change applies at once.
-use super::bar::{limit, utc};
+use super::bar::utc;
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
@@ -125,13 +125,15 @@ impl List<'_, '_, '_> {
         }
     }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
-        let w = items.iter().map(|i| self.ui.p.measure(i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
+        self.choose(title, sub, &items.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect::<Vec<_>>());
+    }
+    fn choose(&mut self, title: &str, sub: &str, items: &[(String, bool, Act)]) {
+        let w = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
         let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
-        let v: Vec<_> = items.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect();
         let from = self.ui.out.spots.len();
-        self.ui.segments(r, &v);
+        self.ui.segments(r, items);
         // Whoever cannot see the row hears which one it is.
         self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
     }
@@ -377,12 +379,31 @@ fn rows(l: &mut List, p: Page) {
                     l.row("T3 Code", tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0);
                 }
             }
-            if st.claude_ready {
-                l.row("Claude Code", tr("Connected: limits update while you use it"), 0.0);
-            } else {
-                l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
-            }
+            let (now, sub) = match (cfg.ai.claude, st.claude_ready, st.found.claude) {
+                (true, true, _) => (Claude::Code, tr("Connected: limits update while you use it")),
+                (true, _, true) => (Claude::App, tr("Claude Code also tells when limits start over")),
+                (false, _, true) => (Claude::Off, tr("Nothing is read")),
+                _ => (Claude::Off, tr("Reads your limits from Claude Code, never your account")),
+            };
+            let mut ways = vec![(tr("Off"), Claude::Off), (tr("App"), Claude::App), ("Claude Code", Claude::Code)];
+            ways.retain(|w| w.1 != Claude::App || st.found.claude);
+            l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+            match st.found.antigravity {
+                crate::jobs::AgyState::Missing => {
+                    l.row("Antigravity", tr("Not installed on this PC"), 0.0);
+                }
+                crate::jobs::AgyState::Ready(n) => {
+                    let sub = format!("{} {}", tr("Found:"), plural(n as u64, "model group", "model groups", ["grupa modeli", "grupy modeli", "grup modeli"]));
+                    l.toggle("Antigravity", &sub, cfg.ai.antigravity, |c| c.ai.antigravity ^= true);
+                }
+                crate::jobs::AgyState::Empty => {
+                    l.toggle("Antigravity", tr("No limits yet — sign in to Antigravity"), cfg.ai.antigravity, |c| c.ai.antigravity ^= true);
+                }
+                crate::jobs::AgyState::Unknown | crate::jobs::AgyState::Off => {
+                    l.toggle("Antigravity", tr("Reads your limits from Antigravity"), cfg.ai.antigravity, |c| c.ai.antigravity ^= true);
+                }
+            }
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {
@@ -398,7 +419,7 @@ fn rows(l: &mut List, p: Page) {
             if !st.accounts.is_empty() {
                 l.section(tr("Accounts"));
                 for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
-                    let used = p.main(cfg.ai.number, utc(st)).map_or(String::new(), |w| limit(&cfg.ai, w.used));
+                    let used = p.main(cfg.ai.number, utc(st)).map_or(String::new(), |w| cfg.ai.says(w.used));
                     let sub = if p.maker == p.name { used } else { format!("{}, {used}", p.maker) };
                     let to = |s: Seat| -> Change {
                         let id = p.id.clone();
