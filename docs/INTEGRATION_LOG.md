@@ -3,14 +3,14 @@
 - **Fork**: `Nitish-sharma99/smooth`
 - **Upstream Base**: `fursonek/smooth` `main` (`918c62f`, merged cleanly into `integration/custom-smooth`)
 - **Integration Branch**: `integration/custom-smooth`
+- **Target Release**: `v0.6.0` (Batches 1–5 integrated and verified on Windows CI)
 - **Auto-updater Target**: `Nitish-sharma99/smooth` (rejects upstream `fursonek/smooth` URLs so customized builds are never overwritten by official upstream releases)
-- **License**: GPL-3.0-or-later (`LICENSE`), with MIT / Apache-2.0 preserved for `smooth-motion`, `smooth-shapes`, and `smooth-compose`. All upstream contributor attributions are preserved below and in `CHANGELOG.md`.
+- **License**: GPL-3.0-only (`LICENSE`), with MIT / Apache-2.0 preserved for `smooth-motion`, `smooth-shapes`, and `smooth-compose`. All upstream contributor attributions are preserved below and in `CHANGELOG.md`.
 
 ## Status Legend
 
 - **Integrated**: Merged cleanly or cherry-picked directly.
 - **Adapted**: Cherry-picked and modified to resolve conflicts, follow zero-polling architecture, improve security/defaults, or harmonize with upstream `main`.
-- **Planned**: Scheduled for an upcoming batch on `integration/custom-smooth`.
 - **Already Upstream**: Already present in upstream `fursonek/smooth` `main`.
 - **Excluded / Superseded**: Omitted due to overlap, conflict, security/privacy risk, or architecture mismatch.
 
