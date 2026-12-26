@@ -23,6 +23,13 @@ fn grid(n: usize, ctx: Ctx) -> (usize, f32, f32) {
     (cols, most, most / 1.6 + HEAD)
 }
 
+/// Column and row of the `i`th of `n` windows. A last row that is not full stands in the middle.
+fn cell(i: usize, n: usize, cols: usize) -> (f32, f32) {
+    let row = i / cols;
+    let free = cols - (n - row * cols).min(cols);
+    ((i % cols) as f32 + free as f32 / 2.0, row as f32)
+}
+
 /// Navigate by tiles, independent of how many controls each tile contains.
 pub fn adjacent_row(n: usize, ctx: Ctx, selected: usize, down: bool) -> Option<usize> {
     if selected >= n {
@@ -64,7 +71,8 @@ pub fn draw(ui: &mut Ui) {
     for (i, hwnd) in st.switch.iter().enumerate() {
         let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
         let id = st.owner.get(hwnd).cloned().unwrap_or_default();
-        let r = rect(left + (i % cols) as f32 * w, a.y + (i / cols) as f32 * h, w, h).inset(4.0, 4.0);
+        let (x, y) = cell(i, st.switch.len(), cols);
+        let r = rect(left + x * w, a.y + y * h, w, h).inset(4.0, 4.0);
         let on = i == st.selected;
         if on {
             ui.out.ring = Some((r, 16.0));
@@ -102,7 +110,7 @@ mod tests {
         // The compositor wants one on its thread.
         let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
         let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         for (hwnd, minimized) in [(1, false), (2, true)] {
             st.wins.push(smooth_platform::wins::Win { hwnd, title: "Files".into(), aumid: String::new(), exe: String::new(), pid: 1, minimized, monitor: 0 });
@@ -145,6 +153,14 @@ mod tests {
         assert_eq!(adjacent_row(5, ctx, 3, true), None);
         assert_eq!(adjacent_row(5, ctx, 0, false), None);
         assert_eq!(adjacent_row(0, ctx, 0, true), None);
+    }
+
+    #[test]
+    fn a_short_last_row_stands_in_the_middle() {
+        let cells = |n, cols| (0..n).map(|i| cell(i, n, cols)).collect::<Vec<_>>();
+        assert_eq!(cells(5, 3), [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (0.5, 1.0), (1.5, 1.0)]);
+        assert_eq!(cells(4, 2), [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]);
+        assert_eq!(cells(1, 1), [(0.0, 0.0)]);
     }
 
     #[test]

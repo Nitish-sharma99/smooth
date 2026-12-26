@@ -26,6 +26,12 @@ pub struct At {
 }
 
 impl App {
+    pub fn show_desktop(&mut self) {
+        self.close(false);
+        if !taskbar::toggle_desktop() {
+            self.say(tr("Show desktop"), tr("That did not work"));
+        }
+    }
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
         if at.slot == Slot::Menu {
@@ -126,12 +132,7 @@ impl App {
                 self.close(false);
                 wins::activate(h);
             }
-            Act::ShowDesktop => {
-                self.close(false);
-                if !taskbar::toggle_desktop() {
-                    self.say(tr("Could not show the desktop"), tr("Windows Explorer did not receive the command"));
-                }
-            }
+            Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) if self.panel() == Some(&What::Switcher) => self.close_switch_window(h),
             Act::CloseWindow(h) => {
                 wins::close(h);
@@ -233,7 +234,7 @@ impl App {
             }
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::NotesClear => {
-                let _ = self.to.notes.send(notify::Cmd::Clear);
+                self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
@@ -525,7 +526,7 @@ impl App {
     }
     fn dismiss(&mut self, id: u32) {
         if id != 0 {
-            let _ = self.to.notes.send(notify::Cmd::Remove(id));
+            self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
         }
         if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
